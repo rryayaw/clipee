@@ -68,49 +68,10 @@ pub fn remove(hwnd: HWND) {
     }
 }
 
-/// Coverage (0–1) of the icon's two shapes at point (x, y) in unit coordinates:
-/// a rounded square and, inside it, a "C".
-fn shapes(x: f32, y: f32) -> (bool, bool) {
-    let r = 14.0 / 64.0;
-    let cx = x.clamp(r, 1.0 - r);
-    let cy = y.clamp(r, 1.0 - r);
-    let in_square = (x - cx).powi(2) + (y - cy).powi(2) <= r * r;
-    let (dx, dy) = (x - 0.5, y - 0.5);
-    let dist = (dx * dx + dy * dy).sqrt();
-    let angle = dy.atan2(dx).to_degrees();
-    let in_c = (0.17..=0.31).contains(&dist) && angle.abs() > 45.0;
-    (in_square, in_c)
-}
-
-/// Brand icon (indigo rounded square, white C), anti-aliased at the tray's icon size.
+/// Brand icon (cursive "cl" on indigo), rendered at the tray's icon size.
 pub fn make_icon() -> Result<HICON> {
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-    const SS: i32 = 4;
-    let mut pixels = vec![0u32; (size * size) as usize];
-    for py in 0..size {
-        for px in 0..size {
-            let (mut sq, mut c) = (0, 0);
-            for sy in 0..SS {
-                for sx in 0..SS {
-                    let x = (px as f32 + (sx as f32 + 0.5) / SS as f32) / size as f32;
-                    let y = (py as f32 + (sy as f32 + 0.5) / SS as f32) / size as f32;
-                    let (in_sq, in_c) = shapes(x, y);
-                    sq += in_sq as i32;
-                    c += (in_sq && in_c) as i32;
-                }
-            }
-            let n = (SS * SS) as f32;
-            let alpha = sq as f32 / n;
-            if alpha == 0.0 {
-                continue;
-            }
-            let white = c as f32 / sq as f32;
-            let mix = |bg: f32| (bg * (1.0 - white) + 255.0 * white).round() as u32;
-            let (r, g, b) = (mix(0x4F as f32), mix(0x46 as f32), mix(0xE5 as f32));
-            let a = (alpha * 255.0).round() as u32;
-            pixels[(py * size + px) as usize] = (a << 24) | (r << 16) | (g << 8) | b;
-        }
-    }
+    let pixels = crate::core::icon::render(size as u32);
     unsafe {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
