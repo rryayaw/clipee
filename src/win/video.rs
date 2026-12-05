@@ -107,7 +107,7 @@ fn run_pipeline(
     let mut skipped = 0u64;
     // Keyframe watchdog: segments are cut at keyframes, so they must keep coming.
     let mut last_key = next_tick;
-    let mut last_key_request = i64::MIN;
+    let mut last_key_request = next_tick - TICKS_PER_SEC;
 
     while !stop.load(Ordering::Relaxed) {
         let now = now_ticks();

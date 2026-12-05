@@ -272,7 +272,7 @@ impl Recorder {
             .back()
             .map_or(i64::MAX, |s| sample.pts - s.start_pts);
         if is_key
-            && (self.writer.is_none() || current_len + SLACK >= SEGMENT_TARGET)
+            && (self.writer.is_none() || current_len.saturating_add(SLACK) >= SEGMENT_TARGET)
             && let Some(j) = self.rotate(sample.pts)?
         {
             job = Some(j);
