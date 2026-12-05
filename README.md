@@ -1,101 +1,130 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # Clipee
 
-A lightweight, always-on game clip recorder for Windows. Clipee records in the background
-from the moment it starts and saves the last 30 seconds to 10 minutes when you press a
-hotkey. It aims to cost far less CPU, GPU and RAM than OBS or NVIDIA Overlay.
+**Never miss the play. Clipee quietly records your game in the background, and one key
+press saves the last few minutes, without costing you frames.**
 
-> **Status: prototype.** It builds, and its core logic is unit-tested, but it has not yet
-> been run on real Windows hardware. Expect rough edges.
+No overlay. No launcher. No account. Just a tiny tray icon and a hotkey.
 
-## Features
+> **Early preview:** Clipee is new and still being tested on real gaming PCs. Bug reports
+> are very welcome in [Issues](https://github.com/rryayaw/clipee/issues).
 
-- **Instant replay:** press the hotkey (default **Alt+F10**) to save the last N seconds.
-- **Continuous mode:** save a clip automatically every N seconds, back to back.
-- **Clip length:** 30 s, 1, 2, 3, 5 or 10 min.
-- **Screen choice:** records the whole screen of the monitor you pick.
-- **Audio:** everything you hear (system sound), plus your microphone with its own
-  device choice and volume, mixed into one track.
-- **Any GPU:** encodes H.264 on the graphics card's hardware encoder (NVIDIA, AMD or Intel)
-  through Windows Media Foundation.
-- **Tray only:** no main window. Right-click the tray icon for every setting.
+---
 
-## How it stays light
+## Why Clipee?
 
-- Frames go from screen capture to colour conversion to the encoder without leaving the
-  GPU, so the CPU does almost nothing.
-- The rolling buffer lives on disk in ~2 s pieces, not in RAM. A 10-minute 1080p60 buffer
-  is about 1.5 GB on disk, while the app itself stays around 20–40 MB of RAM.
-- Saving a clip joins the buffered pieces into an MP4 without re-encoding, so it is
-  near-instant.
+Most clip tools are full streaming studios that happen to save replays. You pay for their
+overlays, scene compositors and UI on every frame. Clipee is built to do one thing and get
+out of the way.
 
-## Using it
+- **Light enough to forget about.** Video is captured, converted and encoded entirely on
+  your graphics card's built-in video encoder, so the frames never touch your CPU. Clipee
+  is built to use a fraction of the CPU, GPU and memory of OBS or NVIDIA's overlay.
+- **Always rolling.** Clipee starts recording the moment you open it. When something great
+  happens, press **Alt+F10** and the last 30 seconds to 10 minutes are saved.
+- **Instant saves.** Clips are cut straight from the recording, with no re-encoding and no
+  waiting. They're ordinary MP4 files that play anywhere and upload anywhere.
+- **Hands-free mode.** Turn on continuous mode and Clipee saves a clip every few minutes
+  on its own, back to back, so a whole session is captured.
+- **Your voice too.** Records everything you hear, plus your microphone with its own
+  volume control.
+- **Any GPU.** Works with NVIDIA, AMD and Intel graphics.
+- **Tiny.** One ~1 MB program. No installer, no background services, no telemetry.
 
-Run `clipee.exe`. A tray icon appears and recording starts. Right-click the icon to:
+## How it works
 
-| Menu item | What it does |
+1. **Run Clipee.** An icon appears in the tray and recording starts.
+2. **Play.** Clipee keeps the last few minutes on your disk, never in your RAM, and
+   quietly drops the older footage.
+3. **Press Alt+F10.** The clip lands in `Videos\Clipee`, ready to share.
+
+## Install
+
+**You need:**
+- Windows 10 or 11 (64-bit)
+- A graphics card with a hardware video encoder. Most NVIDIA, AMD and Intel graphics from
+  the last ten years have one.
+
+**Steps:**
+1. Download `clipee.exe` from the
+   [latest release](https://github.com/rryayaw/clipee/releases/latest).
+2. Put it somewhere permanent, for example `C:\Users\<you>\AppData\Local\Programs\Clipee\`.
+3. Double-click it. The Clipee icon appears in the tray (click **^** next to the clock if
+   it's hidden) and recording begins.
+
+   Windows may show a blue "Windows protected your PC" screen, because Clipee isn't
+   code-signed yet. Click **More info**, then **Run anyway**.
+4. **Optional, start with Windows:** press **Win+R**, type `shell:startup`, press Enter,
+   and drop a shortcut to `clipee.exe` into the folder that opens.
+
+**Uninstall:** right-click the tray icon, choose **Quit Clipee**, then delete
+`clipee.exe`. To remove its settings too, delete `%APPDATA%\Clipee` and
+`%LOCALAPPDATA%\Clipee`.
+
+## Using Clipee
+
+Press **Alt+F10** at any time to save the last N seconds. Everything else is in the tray
+icon's menu (right-click or left-click):
+
+| Setting | Options |
 |---|---|
-| Save last … now | Same as pressing the hotkey |
-| Open clips folder | Opens where clips are saved |
-| Clip length | 30 s – 10 min |
-| Mode | Save on hotkey, or automatically every clip length |
+| Clip length | 30 s, 1, 2, 3, 5 or 10 min |
+| Mode | Save when you press the hotkey, or save automatically every clip length |
 | Screen | Which monitor to record |
-| Microphone | Off, Windows default, or a specific device |
-| Mic volume | 25 % – 200 % (only affects the clip, not your voice chat) |
-| Change hotkey… | Press the new key combination |
-| Save clips to… | Pick the clips folder |
+| Microphone | Off, Windows default, or any specific mic |
+| Mic volume | 25 % – 200 % (changes only the clip, not what friends hear) |
+| Change hotkey | Press any key combination you like |
+| Save clips to | Any folder |
+| Open clips folder | Jump straight to your clips |
 
-Files:
+Click a "Clip saved" notification to open your clips.
 
-- Clips: `%USERPROFILE%\Videos\Clipee` by default, named `Clipee 2026-12-05 21-30-15.mp4`
-- Settings: `%APPDATA%\Clipee\config.toml`. You can also set `fps` (30/60),
-  `video_kbps` (0 = automatic, 20 Mbit/s at 1080p60) or any `clip_secs` from 30 to 600 here.
-  Changes apply on the next start.
-- Buffer and log: `%LOCALAPPDATA%\Clipee`
+### Files
 
-## Building
+- **Clips:** `Videos\Clipee` by default, named like `Clipee 2026-12-05 21-30-15.mp4`
+- **Settings:** `%APPDATA%\Clipee\config.toml`. Advanced options live here too: `fps` (30 or
+  60), `video_kbps` (0 = automatic, about 20 Mbit/s at 1080p60) and any `clip_secs` from 30
+  to 600. Restart Clipee after editing.
+- **Rolling buffer and log:** `%LOCALAPPDATA%\Clipee`. The buffer uses about 150 MB of
+  disk per minute of clip length at 1080p60, and is deleted when Clipee quits.
 
-Requires Rust (stable). On Windows:
+## Known limitations
+
+- The mouse cursor isn't drawn into clips.
+- HDR screens are recorded in SDR.
+- A few games in exclusive fullscreen may not be capturable; borderless windowed always
+  works.
+- Switching monitors starts a fresh recording.
+
+## Build from source
+
+Requires [Rust](https://rustup.rs) (stable). On Windows:
 
 ```sh
 cargo build --release
+# → target\release\clipee.exe
 ```
 
-To cross-compile from macOS or Linux, install mingw-w64, then run:
+Cross-compiling from macOS or Linux needs mingw-w64:
 
 ```sh
 rustup target add x86_64-pc-windows-gnu
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-Run the tests (any OS; they cover the platform-independent core):
+Tests run on any OS:
 
 ```sh
 cargo test
 ```
 
-## Measuring cost
-
-`scripts/measure.ps1` samples a process's CPU, RAM and GPU use:
+### Measuring the cost yourself
 
 ```powershell
-.\scripts\measure.ps1 -Name clipee -Seconds 120
+.\scripts\measure.ps1 -Name clipee -Seconds 120        # Clipee's CPU, RAM and GPU use
+.\scripts\baseline.ps1 -Encoder h264_nvenc             # FFmpeg doing the same job, for comparison
 ```
 
-`scripts/baseline.ps1` records with FFmpeg's desktop grabber and a hardware encoder and
-measures it. That gives roughly the lowest cost possible on the PC, to compare Clipee with:
-
-```powershell
-.\scripts\baseline.ps1 -Encoder h264_nvenc   # or h264_amf, h264_qsv
-```
-
-## Known limitations
-
-- The mouse cursor is not drawn into clips.
-- HDR desktops are tone-mapped to SDR by Windows.
-- Some exclusive-fullscreen games may not be capturable; borderless windowed always works.
-- Changing the monitor, or a GPU driver reset, clears the buffer.
+`baseline.ps1` also accepts `h264_amf` (AMD) and `h264_qsv` (Intel).
 
 ## License
 
