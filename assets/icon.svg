@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#4f46e5"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">C</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#4f46e5"/>
+  <g transform="translate(0 26)">
+    <path d="M205 205 C168 196 124 240 114 294 C106 338 118 366 148 366 C188 366 232 318 266 272 C306 218 344 156 362 102 C376 58 316 50 302 116 C290 182 278 262 286 314 C291 348 322 354 346 338" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M353.6 348.6 L357.4 345.8 L361.2 342.8 L364.9 339.6 L368.5 336.4 L371.9 333.0 L375.3 329.6 L378.6 326.2 L381.8 322.7 L384.9 319.2 L387.9 315.8 L390.9 312.3 L393.8 308.9 L396.6 305.6 L399.4 302.3 L402.1 299.1 L404.8 296.0 L391.2 284.0 L388.5 286.9 L385.7 289.9 L382.8 292.7 L379.8 295.6 L376.7 298.5 L373.4 301.3 L370.1 304.0 L366.7 306.8 L363.3 309.5 L359.8 312.1 L356.3 314.7 L352.7 317.3 L349.2 319.9 L345.6 322.4 L342.1 324.9 L338.4 327.4ZM388.9 290.0a9.1 9.1 0 1 0 18.2 0a9.1 9.1 0 1 0 -18.2 0Z" fill="#ffffff"/>
+  </g>
 </svg>

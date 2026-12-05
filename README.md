@@ -1,29 +1,148 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # Clipee
 
-A lightweight game clip recorder. Goal: record up to ~5 minutes of gameplay at decent
-quality while using far less CPU, GPU and RAM than OBS or NVIDIA Overlay.
+**The best moments never happen on cue. Clipee is always quietly recording your screen,
+so when something worth keeping happens, one key press saves the last few minutes.**
 
-## Design notes (from the feasibility check)
+No overlay. No account. No "I wish I'd been recording." Just a tiny tray icon and a
+hotkey.
 
-- **Where the savings come from:** dropping the UI, overlay and scene compositor, not the
-  encoder. Encoding must stay on the GPU's hardware encoder (NVENC / AMF / QuickSync).
-- **Target footprint:** about 15–40 MB RAM for the app, under 1% CPU, about 1–2% GPU.
-- **Pipeline (Windows, zero-copy):** DXGI Desktop Duplication or Windows.Graphics.Capture
-  → D3D11 video processor (BGRA → NV12) → hardware encoder (Media Foundation or
-  NVENC/AMF/QSV directly) → MP4/MKV. Audio comes from WASAPI loopback plus an optional mic,
-  encoded as AAC.
-- **Modes:** manual start/stop written straight to disk, or an instant-replay ring buffer
-  of the last 5 minutes (about 560–750 MB at 1080p60 and 15–20 Mbps).
-- **Interface:** tray icon and a global hotkey only.
-- **Known hard parts:** A/V sync drift, the capture pass being starved when the game uses
-  the GPU fully, HDR capture, and games in exclusive fullscreen.
-- **Quick test before building:** FFmpeg `ddagrab` with `h264_nvenc` / `hevc_nvenc`, run
-  from a hotkey script, shows the lowest cost possible on this hardware.
+> **Early preview:** Clipee is new and still being tested on real PCs. Bug reports are
+> very welcome in [Issues](https://github.com/rryayaw/clipee/issues).
 
-## Still to decide
+---
 
-- Target OS and GPU (probably Windows + NVIDIA)
-- Mode: start/stop or instant replay
-- Approach: an FFmpeg + hotkey prototype first, or a native Rust/C++ app
+## Clip it after it happens
+
+You don't decide to record a moment before it happens. You realise you wanted it a few
+seconds later. Clipee is built for exactly that:
+
+- the friend who said something unforgettable on a call
+- the bug that finally reproduced, right before it vanished
+- the demo that worked perfectly, once
+- the live moment on a stream, a match or a lecture
+- the thing you did on screen that you'll want to show someone
+
+Clipee is always holding the last few minutes. Press **Alt+F10** and they're saved as a
+video, ready to share. If nothing happens, nothing is kept.
+
+## Why Clipee?
+
+Most recording tools are full studios: scenes, overlays, settings panels and a big
+window. Clipee does one thing and stays out of the way.
+
+- **Light enough to forget about.** Your screen is captured and encoded on your graphics
+  card's built-in video encoder, so the work never lands on your CPU. Clipee is designed
+  to use a fraction of the CPU, GPU and memory of full recording suites, and won't slow
+  down what you're doing.
+- **Always ready.** Recording starts the moment you open Clipee. Keep the last 30
+  seconds or the last 10 minutes; you choose.
+- **Instant saves.** Clips are cut straight from the recording, with no re-encoding and
+  no waiting. They're ordinary MP4 files that play and upload anywhere.
+- **Hands-free mode.** Don't want to press anything? Continuous mode saves a clip every
+  few minutes, back to back, so nothing slips through.
+- **Hear it all.** Records everything your PC plays, plus your microphone with its own
+  volume control, so the reactions make it into the clip too.
+- **Any GPU.** Works with NVIDIA, AMD and Intel graphics.
+- **Tiny and private.** One ~1 MB program. No installer, no background services, no
+  account, no telemetry. Clips never leave your PC unless you share them.
+
+## How it works
+
+1. **Open Clipee.** An icon appears in the tray and it starts keeping the last few
+   minutes, on your disk and not in your memory, quietly letting older footage go.
+2. **Live your life.** Work, call, watch, play, build.
+3. **Something happens? Press Alt+F10.** The moment lands in `Videos\Clipee`, ready to
+   share.
+
+## Install
+
+**You need:**
+- Windows 10 or 11 (64-bit)
+- A graphics card with a hardware video encoder. Most NVIDIA, AMD and Intel graphics from
+  the last ten years have one.
+
+**Steps:**
+1. Download `clipee.exe` from the
+   [latest release](https://github.com/rryayaw/clipee/releases/latest).
+2. Put it somewhere permanent, for example `C:\Users\<you>\AppData\Local\Programs\Clipee\`.
+3. Double-click it. The Clipee icon appears in the tray (click **^** next to the clock if
+   it's hidden) and recording begins.
+
+   Windows may show a blue "Windows protected your PC" screen, because Clipee isn't
+   code-signed yet. Click **More info**, then **Run anyway**.
+4. **Optional, start with Windows:** press **Win+R**, type `shell:startup`, press Enter,
+   and drop a shortcut to `clipee.exe` into the folder that opens.
+
+**Uninstall:** right-click the tray icon, choose **Quit Clipee**, then delete
+`clipee.exe`. To remove its settings too, delete `%APPDATA%\Clipee` and
+`%LOCALAPPDATA%\Clipee`.
+
+## Using Clipee
+
+Press **Alt+F10** at any time to save the last N seconds. Everything else is in the tray
+icon's menu (right-click or left-click):
+
+| Setting | Options |
+|---|---|
+| Clip length | 30 s, 1, 2, 3, 5 or 10 min |
+| Mode | Save when you press the hotkey, or save automatically every clip length |
+| Screen | Which monitor to record |
+| Microphone | Off, Windows default, or any specific mic |
+| Mic volume | 25 % – 200 % (changes only the clip, not what friends hear) |
+| Change hotkey | Press any key combination you like |
+| Save clips to | Any folder |
+| Open clips folder | Jump straight to your clips |
+
+Click a "Clip saved" notification to open your clips.
+
+### Files
+
+- **Clips:** `Videos\Clipee` by default, named like `Clipee 2026-12-05 21-30-15.mp4`
+- **Settings:** `%APPDATA%\Clipee\config.toml`. Advanced options live here too: `fps` (30 or
+  60), `video_kbps` (0 = automatic, about 20 Mbit/s at 1080p60) and any `clip_secs` from 30
+  to 600. Restart Clipee after editing.
+- **Rolling buffer and log:** `%LOCALAPPDATA%\Clipee`. The buffer uses about 150 MB of
+  disk per minute of clip length at 1080p60, and is deleted when Clipee quits.
+
+## Known limitations
+
+- The mouse cursor isn't drawn into clips.
+- HDR screens are recorded in SDR.
+- A few apps running in exclusive fullscreen mode may not be capturable; windowed and
+  borderless always work.
+- Switching monitors starts a fresh recording.
+
+## Build from source
+
+Requires [Rust](https://rustup.rs) (stable). On Windows:
+
+```sh
+cargo build --release
+# → target\release\clipee.exe
+```
+
+Cross-compiling from macOS or Linux needs mingw-w64:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+Tests run on any OS:
+
+```sh
+cargo test
+```
+
+### Measuring the cost yourself
+
+```powershell
+.\scripts\measure.ps1 -Name clipee -Seconds 120        # Clipee's CPU, RAM and GPU use
+.\scripts\baseline.ps1 -Encoder h264_nvenc             # FFmpeg doing the same job, for comparison
+```
+
+`baseline.ps1` also accepts `h264_amf` (AMD) and `h264_qsv` (Intel).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
