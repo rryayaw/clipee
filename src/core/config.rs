@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 pub const MIN_CLIP_SECS: u32 = 30;
 pub const MAX_CLIP_SECS: u32 = 600;
 /// Clip lengths offered in the tray menu. Any value in range works in the config file.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const CLIP_PRESETS: [u32; 6] = [30, 60, 120, 180, 300, 600];
 pub const MAX_MIC_VOLUME: u32 = 200;
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const MIC_VOLUME_PRESETS: [u32; 7] = [25, 50, 75, 100, 125, 150, 200];
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -69,6 +71,15 @@ pub fn default_save_dir() -> PathBuf {
     home.join("Videos").join("Clipee")
 }
 
+/// Bitrate to use: the configured `kbps`, or automatic when it is 0.
+pub fn resolve_video_kbps(kbps: u32, width: u32, height: u32, fps: u32) -> u32 {
+    if kbps == 0 {
+        auto_video_kbps(width, height, fps)
+    } else {
+        kbps.clamp(1_000, 100_000)
+    }
+}
+
 /// Automatic bitrate: 20 Mbit/s for 1080p60, scaled by pixel rate, clamped to 6–50 Mbit/s.
 pub fn auto_video_kbps(width: u32, height: u32, fps: u32) -> u32 {
     let pixel_rate = width as f64 * height as f64 * fps as f64;
@@ -82,14 +93,6 @@ impl Config {
         Hotkey::parse(&self.hotkey).unwrap_or(Hotkey::DEFAULT)
     }
 
-    pub fn video_kbps_for(&self, width: u32, height: u32) -> u32 {
-        if self.video_kbps == 0 {
-            auto_video_kbps(width, height, self.fps)
-        } else {
-            self.video_kbps.clamp(1_000, 100_000)
-        }
-    }
-
     /// Bring every field back into its valid range. Returns the list of fixes made.
     pub fn normalize(&mut self) -> Vec<String> {
         let mut fixes = Vec::new();
@@ -99,7 +102,10 @@ impl Config {
             self.clip_secs = clamped;
         }
         if self.mic_volume > MAX_MIC_VOLUME {
-            fixes.push(format!("mic_volume {} -> {}", self.mic_volume, MAX_MIC_VOLUME));
+            fixes.push(format!(
+                "mic_volume {} -> {}",
+                self.mic_volume, MAX_MIC_VOLUME
+            ));
             self.mic_volume = MAX_MIC_VOLUME;
         }
         if self.fps != 30 && self.fps != 60 {
@@ -109,7 +115,11 @@ impl Config {
         match Hotkey::parse(&self.hotkey) {
             Ok(hk) => self.hotkey = hk.to_string(),
             Err(e) => {
-                fixes.push(format!("hotkey \"{}\" ({e}) -> {}", self.hotkey, Hotkey::DEFAULT));
+                fixes.push(format!(
+                    "hotkey \"{}\" ({e}) -> {}",
+                    self.hotkey,
+                    Hotkey::DEFAULT
+                ));
                 self.hotkey = Hotkey::DEFAULT.to_string();
             }
         }
@@ -117,7 +127,11 @@ impl Config {
             self.save_dir = default_save_dir();
             fixes.push("save_dir was empty -> default".into());
         }
-        if self.mic_device.as_deref().is_some_and(|d| d.trim().is_empty()) {
+        if self
+            .mic_device
+            .as_deref()
+            .is_some_and(|d| d.trim().is_empty())
+        {
             self.mic_device = None;
         }
         fixes
@@ -173,7 +187,9 @@ mod tests {
         let mut cfg = Config::default();
         assert!(cfg.normalize().is_empty());
         assert_eq!(cfg.hotkey(), Hotkey::DEFAULT);
-        assert!(cfg.save_dir.ends_with("Videos/Clipee") || cfg.save_dir.ends_with("Videos\\Clipee"));
+        assert!(
+            cfg.save_dir.ends_with("Videos/Clipee") || cfg.save_dir.ends_with("Videos\\Clipee")
+        );
     }
 
     #[test]
@@ -247,14 +263,24 @@ mod tests {
     }
 
     #[test]
+    fn menu_presets_are_valid_values() {
+        for secs in CLIP_PRESETS {
+            assert!((MIN_CLIP_SECS..=MAX_CLIP_SECS).contains(&secs));
+        }
+        assert!(CLIP_PRESETS.contains(&Config::default().clip_secs));
+        assert!(MIC_VOLUME_PRESETS.iter().all(|v| *v <= MAX_MIC_VOLUME));
+        assert!(MIC_VOLUME_PRESETS.contains(&Config::default().mic_volume));
+    }
+
+    #[test]
     fn auto_bitrate_scales_with_resolution() {
         assert_eq!(auto_video_kbps(1920, 1080, 60), 20_000);
         assert_eq!(auto_video_kbps(1920, 1080, 30), 10_000);
         assert_eq!(auto_video_kbps(2560, 1440, 60), 35_556);
         assert_eq!(auto_video_kbps(3840, 2160, 60), 50_000); // clamped
         assert_eq!(auto_video_kbps(1280, 720, 30), 6_000); // clamped
-        let mut cfg = Config::default();
-        cfg.video_kbps = 8_000;
-        assert_eq!(cfg.video_kbps_for(3840, 2160), 8_000);
+        assert_eq!(resolve_video_kbps(0, 1920, 1080, 60), 20_000);
+        assert_eq!(resolve_video_kbps(8_000, 3840, 2160, 60), 8_000);
+        assert_eq!(resolve_video_kbps(500_000, 1920, 1080, 60), 100_000);
     }
 }

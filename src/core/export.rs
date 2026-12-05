@@ -15,7 +15,6 @@ use std::io::BufWriter;
 use std::path::Path;
 
 pub const AUDIO_RATE: u32 = 48_000;
-pub const AUDIO_CHANNELS: u32 = 2;
 pub const AAC_FRAME_SAMPLES: i64 = 1024;
 pub const AUDIO_KBPS: u32 = 160;
 /// One AAC frame in 100 ns units.
@@ -49,7 +48,14 @@ struct TrackOut {
 
 impl TrackOut {
     fn new(id: u32, timescale: u32, base: i64) -> Self {
-        TrackOut { id, timescale, base, pending: None, count: 0, end: 0 }
+        TrackOut {
+            id,
+            timescale,
+            base,
+            pending: None,
+            count: 0,
+            end: 0,
+        }
     }
 
     fn push(&mut self, w: &mut Mp4Writer<BufWriter<File>>, s: Sample) -> Result<()> {
@@ -69,7 +75,13 @@ impl TrackOut {
         Ok(())
     }
 
-    fn write(&mut self, w: &mut Mp4Writer<BufWriter<File>>, t: i64, dur: i64, s: Sample) -> Result<()> {
+    fn write(
+        &mut self,
+        w: &mut Mp4Writer<BufWriter<File>>,
+        t: i64,
+        dur: i64,
+        s: Sample,
+    ) -> Result<()> {
         let dur = dur.clamp(1, u32::MAX as i64);
         w.write_sample(
             self.id,
@@ -96,7 +108,8 @@ pub fn export_clip(job: &ClipJob, out: &Path) -> Result<ExportStats> {
     let result = write_mp4(job, &part);
     match result {
         Ok(stats) => {
-            std::fs::rename(&part, out).with_context(|| format!("renaming to {}", out.display()))?;
+            std::fs::rename(&part, out)
+                .with_context(|| format!("renaming to {}", out.display()))?;
             Ok(stats)
         }
         Err(e) => {
@@ -225,10 +238,19 @@ mod tests {
         assert!(!out.with_extension("mp4.part").exists());
         let frames = ((job.end_pts - job.start_pts) / FRAME) as u32;
         assert_eq!(stats.video_frames, frames);
-        assert!((stats.secs - job.duration_secs()).abs() < 0.02, "{} vs {}", stats.secs, job.duration_secs());
+        assert!(
+            (stats.secs - job.duration_secs()).abs() < 0.02,
+            "{} vs {}",
+            stats.secs,
+            job.duration_secs()
+        );
         // ~46.9 AAC frames per second; the last ~50 ms of audio has not arrived yet.
         let expected_audio = job.duration_secs() * 48_000.0 / 1024.0;
-        assert!((stats.audio_frames as f64 - expected_audio).abs() <= 4.0, "{}", stats.audio_frames);
+        assert!(
+            (stats.audio_frames as f64 - expected_audio).abs() <= 4.0,
+            "{}",
+            stats.audio_frames
+        );
 
         let mut r = read_back(&out);
         assert_eq!(r.tracks().len(), 2);
@@ -260,7 +282,11 @@ mod tests {
         for (i, job) in jobs.iter().enumerate() {
             let stats = export_clip(job, &dir.join(format!("{i}.mp4"))).unwrap();
             assert_eq!(stats.video_frames, 1800);
-            assert!((stats.audio_frames as i64 - 1406).abs() <= 2, "{}", stats.audio_frames);
+            assert!(
+                (stats.audio_frames as i64 - 1406).abs() <= 2,
+                "{}",
+                stats.audio_frames
+            );
             total += stats.audio_frames;
         }
         // No audio frame lost or duplicated at the boundary.

@@ -163,7 +163,10 @@ impl Mixer {
             if self.partial.len() == BLOCK_FRAMES * CHANNELS {
                 let pts = self.start_pts
                     + (self.emitted as i128 * TICKS_PER_SEC as i128 / RATE as i128) as i64;
-                let pcm = std::mem::replace(&mut self.partial, Vec::with_capacity(BLOCK_FRAMES * CHANNELS));
+                let pcm = std::mem::replace(
+                    &mut self.partial,
+                    Vec::with_capacity(BLOCK_FRAMES * CHANNELS),
+                );
                 blocks.push(Block { pts, pcm });
                 self.emitted += BLOCK_FRAMES as u64;
             }
@@ -192,7 +195,11 @@ mod tests {
         assert_eq!(blocks.len(), 46);
         assert_eq!(blocks[0].pts, 5 * MS);
         assert_eq!(blocks[1].pts, 5 * MS + 213_333);
-        assert!(blocks.iter().all(|b| b.pcm.len() == 2048 && b.pcm.iter().all(|&s| s == 0)));
+        assert!(
+            blocks
+                .iter()
+                .all(|b| b.pcm.len() == 2048 && b.pcm.iter().all(|&s| s == 0))
+        );
         // Leftover frames come out in the next block with continuous timestamps.
         let more = m.pull(5 * MS + 2 * TICKS_PER_SEC);
         assert_eq!(more[0].pts, 5 * MS + 46 * 1024 * TICKS_PER_SEC / 48_000);

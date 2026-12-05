@@ -88,7 +88,10 @@ pub fn key_name(vk: u16) -> Option<String> {
         0x30..=0x39 | 0x41..=0x5A => Some((vk as u8 as char).to_string()),
         0x60..=0x69 => Some(format!("Numpad{}", vk - 0x60)),
         0x70..=0x87 => Some(format!("F{}", vk - 0x70 + 1)),
-        _ => NAMED_KEYS.iter().find(|(_, v)| *v == vk).map(|(n, _)| n.to_string()),
+        _ => NAMED_KEYS
+            .iter()
+            .find(|(_, v)| *v == vk)
+            .map(|(n, _)| n.to_string()),
     }
 }
 
@@ -101,17 +104,22 @@ pub fn key_from_name(name: &str) -> Option<u16> {
             return Some(c as u16);
         }
     }
-    if let Some(n) = upper.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()) {
-        if (1..=24).contains(&n) {
-            return Some(0x70 + n - 1);
-        }
+    if let Some(n) = upper.strip_prefix('F').and_then(|n| n.parse::<u16>().ok())
+        && (1..=24).contains(&n)
+    {
+        return Some(0x70 + n - 1);
     }
-    if let Some(n) = upper.strip_prefix("NUMPAD").and_then(|n| n.parse::<u16>().ok()) {
-        if n <= 9 {
-            return Some(0x60 + n);
-        }
+    if let Some(n) = upper
+        .strip_prefix("NUMPAD")
+        .and_then(|n| n.parse::<u16>().ok())
+        && n <= 9
+    {
+        return Some(0x60 + n);
     }
-    NAMED_KEYS.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| *v)
+    NAMED_KEYS
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, v)| *v)
 }
 
 fn is_typing_key(vk: u16) -> bool {
@@ -119,8 +127,13 @@ fn is_typing_key(vk: u16) -> bool {
 }
 
 impl Hotkey {
-    pub const DEFAULT: Hotkey =
-        Hotkey { ctrl: false, alt: true, shift: false, win: false, vk: 0x79 /* F10 */ };
+    pub const DEFAULT: Hotkey = Hotkey {
+        ctrl: false,
+        alt: true,
+        shift: false,
+        win: false,
+        vk: 0x79, /* F10 */
+    };
 
     pub fn has_modifier(&self) -> bool {
         self.ctrl || self.alt || self.shift || self.win
@@ -153,7 +166,13 @@ impl Hotkey {
         vk: u16,
     ) -> Result<Hotkey, HotkeyError> {
         key_name(vk).ok_or_else(|| HotkeyError::UnknownKey(format!("0x{vk:02X}")))?;
-        let hk = Hotkey { ctrl, alt, shift, win, vk };
+        let hk = Hotkey {
+            ctrl,
+            alt,
+            shift,
+            win,
+            vk,
+        };
         if !hk.has_modifier() && is_typing_key(vk) {
             return Err(HotkeyError::NeedsModifier);
         }
@@ -161,7 +180,11 @@ impl Hotkey {
     }
 
     pub fn parse(s: &str) -> Result<Hotkey, HotkeyError> {
-        let parts: Vec<&str> = s.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+        let parts: Vec<&str> = s
+            .split('+')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
         if parts.is_empty() {
             return Err(HotkeyError::Empty);
         }
@@ -242,8 +265,14 @@ mod tests {
         assert_eq!(Hotkey::parse("Ctrl+A+B"), Err(HotkeyError::TwoKeys));
         assert_eq!(Hotkey::parse("K"), Err(HotkeyError::NeedsModifier));
         assert_eq!(Hotkey::parse("Space"), Err(HotkeyError::NeedsModifier));
-        assert_eq!(Hotkey::parse("F25"), Err(HotkeyError::UnknownKey("F25".into())));
-        assert_eq!(Hotkey::parse("Ctrl+Banana"), Err(HotkeyError::UnknownKey("Banana".into())));
+        assert_eq!(
+            Hotkey::parse("F25"),
+            Err(HotkeyError::UnknownKey("F25".into()))
+        );
+        assert_eq!(
+            Hotkey::parse("Ctrl+Banana"),
+            Err(HotkeyError::UnknownKey("Banana".into()))
+        );
     }
 
     #[test]

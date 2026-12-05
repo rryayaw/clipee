@@ -13,22 +13,27 @@ const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 
 #[allow(dead_code)]
 pub fn init(path: &Path) {
-    let too_big = std::fs::metadata(path).map(|m| m.len() > MAX_LOG_BYTES).unwrap_or(false);
+    let too_big = std::fs::metadata(path)
+        .map(|m| m.len() > MAX_LOG_BYTES)
+        .unwrap_or(false);
     let file = OpenOptions::new()
         .create(true)
         .append(!too_big)
         .write(true)
         .truncate(too_big)
         .open(path);
-    if let Ok(f) = file {
-        if let Ok(mut sink) = SINK.lock() {
-            *sink = Some(f);
-        }
+    if let Ok(f) = file
+        && let Ok(mut sink) = SINK.lock()
+    {
+        *sink = Some(f);
     }
 }
 
 fn write(level: &str, msg: &str) {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let line = format!("[{secs}] {level} {msg}\n");
     match SINK.lock() {
         Ok(mut guard) => match guard.as_mut() {

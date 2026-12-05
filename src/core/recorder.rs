@@ -109,11 +109,13 @@ impl Recorder {
         })
     }
 
+    #[cfg(test)]
     pub fn mode(&self) -> Mode {
         self.mode
     }
 
     /// Seconds of footage currently buffered.
+    #[cfg(test)]
     pub fn buffered_secs(&self) -> f64 {
         match self.segments.front() {
             Some(first) => (self.last_video_end - first.start_pts) as f64 / TICKS_PER_SEC as f64,
@@ -121,6 +123,7 @@ impl Recorder {
         }
     }
 
+    #[cfg(test)]
     pub fn segment_count(&self) -> usize {
         self.segments.len()
     }
@@ -201,7 +204,12 @@ impl Recorder {
         if segments.is_empty() {
             return None;
         }
-        Some(ClipJob { segments, start_pts: start, end_pts: end, video })
+        Some(ClipJob {
+            segments,
+            start_pts: start,
+            end_pts: end,
+            video,
+        })
     }
 
     /// Hotkey: the last `clip_secs` seconds, starting at a keyframe at or before that point
@@ -240,15 +248,18 @@ impl Recorder {
         };
         let is_key = sample.keyframe || annexb::contains_idr(&sample.data);
         let mut job = None;
-        if is_key {
-            if let Some((sps, pps)) = annexb::find_params(&sample.data) {
-                let params = VideoParams { width, height, sps, pps };
-                if self.params.as_ref().is_some_and(|p| *p != params) {
-                    // Encoder changed its stream settings mid-way: start a fresh buffer.
-                    job = self.finish();
-                }
-                self.params = Some(params);
+        if is_key && let Some((sps, pps)) = annexb::find_params(&sample.data) {
+            let params = VideoParams {
+                width,
+                height,
+                sps,
+                pps,
+            };
+            if self.params.as_ref().is_some_and(|p| *p != params) {
+                // Encoder changed its stream settings mid-way: start a fresh buffer.
+                job = self.finish();
             }
+            self.params = Some(params);
         }
         if self.params.is_none() || (self.writer.is_none() && !is_key) {
             return Ok(job);
@@ -256,11 +267,15 @@ impl Recorder {
         sample.keyframe = is_key;
         sample.data = annexb::to_avcc(&sample.data);
 
-        let current_len = self.segments.back().map_or(i64::MAX, |s| sample.pts - s.start_pts);
-        if is_key && (self.writer.is_none() || current_len + SLACK >= SEGMENT_TARGET) {
-            if let Some(j) = self.rotate(sample.pts)? {
-                job = Some(j);
-            }
+        let current_len = self
+            .segments
+            .back()
+            .map_or(i64::MAX, |s| sample.pts - s.start_pts);
+        if is_key
+            && (self.writer.is_none() || current_len + SLACK >= SEGMENT_TARGET)
+            && let Some(j) = self.rotate(sample.pts)?
+        {
+            job = Some(j);
         }
 
         if let Some(w) = self.writer.as_mut() {
@@ -339,7 +354,9 @@ pub(crate) mod tests {
     pub fn annexb_frame(i: i64, key: bool) -> Vec<u8> {
         let mut v = Vec::new();
         if key {
-            v.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0, 0, 0, 1, 0x68, 0xEE, 0x3C]);
+            v.extend_from_slice(&[
+                0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0, 0, 0, 1, 0x68, 0xEE, 0x3C,
+            ]);
             v.extend_from_slice(&[0, 0, 0, 1, 0x65]);
         } else {
             v.extend_from_slice(&[0, 0, 0, 1, 0x41]);
@@ -356,11 +373,23 @@ pub(crate) mod tests {
         for i in from_frame..from_frame + secs * 60 {
             let pts = i * FRAME;
             let key = i % 120 == 0;
-            let s = Sample { track: Track::Video, pts, duration: FRAME, keyframe: key, data: annexb_frame(i, key) };
+            let s = Sample {
+                track: Track::Video,
+                pts,
+                duration: FRAME,
+                keyframe: key,
+                data: annexb_frame(i, key),
+            };
             jobs.extend(rec.push(s).unwrap());
             // Audio lags ~50 ms behind video.
             while audio_next + 3 * AAC_FRAME <= pts {
-                let a = Sample { track: Track::Audio, pts: audio_next, duration: AAC_FRAME, keyframe: true, data: vec![0x21; 8] };
+                let a = Sample {
+                    track: Track::Audio,
+                    pts: audio_next,
+                    duration: AAC_FRAME,
+                    keyframe: true,
+                    data: vec![0x21; 8],
+                };
                 jobs.extend(rec.push(a).unwrap());
                 audio_next += AAC_FRAME;
             }
@@ -417,7 +446,11 @@ pub(crate) mod tests {
         let mut rec = Recorder::new(&dir, 30, Mode::Hotkey).unwrap();
         rec.start_stream(1920, 1080);
         feed(&mut rec, 0, 300);
-        assert!(rec.buffered_secs() >= 29.9 && rec.buffered_secs() <= 34.0, "{}", rec.buffered_secs());
+        assert!(
+            rec.buffered_secs() >= 29.9 && rec.buffered_secs() <= 34.0,
+            "{}",
+            rec.buffered_secs()
+        );
         let files = std::fs::read_dir(&dir).unwrap().count();
         assert_eq!(files, rec.segment_count());
 
@@ -485,7 +518,11 @@ pub(crate) mod tests {
         assert!((last.duration_secs() - 10.0).abs() < 0.01);
         drop(jobs);
         drop(last);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "all segments cleaned up");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "all segments cleaned up"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

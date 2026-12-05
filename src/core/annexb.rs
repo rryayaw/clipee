@@ -23,7 +23,9 @@ pub fn nal_units(data: &[u8]) -> Vec<&[u8]> {
     }
     let mut out = Vec::with_capacity(starts.len());
     for (k, &(_, begin)) in starts.iter().enumerate() {
-        let end = starts.get(k + 1).map_or(data.len(), |&(code_at, _)| code_at);
+        let end = starts
+            .get(k + 1)
+            .map_or(data.len(), |&(code_at, _)| code_at);
         let mut nal = &data[begin..end];
         while let [rest @ .., 0] = nal {
             nal = rest;
