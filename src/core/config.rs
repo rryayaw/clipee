@@ -250,8 +250,10 @@ mod tests {
         assert_eq!(cfg, Config::default());
         assert!(err.is_none(), "missing file is not an error");
 
-        let mut changed = Config::default();
-        changed.clip_secs = 600;
+        let changed = Config {
+            clip_secs: 600,
+            ..Config::default()
+        };
         changed.save(&path).unwrap();
         assert_eq!(Config::load(&path), (changed, None));
 
