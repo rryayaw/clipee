@@ -3,6 +3,7 @@ name = "clipee"
 version = "0.1.0"
 edition = "2024"
 description = "Lightweight always-on game clip recorder for Windows"
+license = "MIT"
 
 [dependencies]
 anyhow = "1.0.105"

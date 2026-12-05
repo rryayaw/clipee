@@ -96,3 +96,7 @@ measures it. That gives roughly the lowest cost possible on the PC, to compare C
 - HDR desktops are tone-mapped to SDR by Windows.
 - Some exclusive-fullscreen games may not be capturable; borderless windowed always works.
 - Changing the monitor, or a GPU driver reset, clears the buffer.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
