@@ -1,0 +1,7 @@
+//! Platform-independent logic. Everything here is unit-tested on any OS.
+
+pub mod config;
+pub mod hotkey;
+
+/// All media timestamps are in 100 ns units (the Media Foundation / QPC-derived clock).
+pub const TICKS_PER_SEC: i64 = 10_000_000;
