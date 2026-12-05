@@ -1,41 +1,58 @@
 # Clipee
 
-**Never miss the play. Clipee quietly records your game in the background, and one key
-press saves the last few minutes, without costing you frames.**
+**The best moments never happen on cue. Clipee is always quietly recording your screen,
+so when something worth keeping happens, one key press saves the last few minutes.**
 
-No overlay. No launcher. No account. Just a tiny tray icon and a hotkey.
+No overlay. No account. No "I wish I'd been recording." Just a tiny tray icon and a
+hotkey.
 
-> **Early preview:** Clipee is new and still being tested on real gaming PCs. Bug reports
-> are very welcome in [Issues](https://github.com/rryayaw/clipee/issues).
+> **Early preview:** Clipee is new and still being tested on real PCs. Bug reports are
+> very welcome in [Issues](https://github.com/rryayaw/clipee/issues).
 
 ---
 
+## Clip it after it happens
+
+You don't decide to record a moment before it happens. You realise you wanted it a few
+seconds later. Clipee is built for exactly that:
+
+- the friend who said something unforgettable on a call
+- the bug that finally reproduced, right before it vanished
+- the demo that worked perfectly, once
+- the live moment on a stream, a match or a lecture
+- the thing you did on screen that you'll want to show someone
+
+Clipee is always holding the last few minutes. Press **Alt+F10** and they're saved as a
+video, ready to share. If nothing happens, nothing is kept.
+
 ## Why Clipee?
 
-Most clip tools are full streaming studios that happen to save replays. You pay for their
-overlays, scene compositors and UI on every frame. Clipee is built to do one thing and get
-out of the way.
+Most recording tools are full studios: scenes, overlays, settings panels and a big
+window. Clipee does one thing and stays out of the way.
 
-- **Light enough to forget about.** Video is captured, converted and encoded entirely on
-  your graphics card's built-in video encoder, so the frames never touch your CPU. Clipee
-  is built to use a fraction of the CPU, GPU and memory of OBS or NVIDIA's overlay.
-- **Always rolling.** Clipee starts recording the moment you open it. When something great
-  happens, press **Alt+F10** and the last 30 seconds to 10 minutes are saved.
-- **Instant saves.** Clips are cut straight from the recording, with no re-encoding and no
-  waiting. They're ordinary MP4 files that play anywhere and upload anywhere.
-- **Hands-free mode.** Turn on continuous mode and Clipee saves a clip every few minutes
-  on its own, back to back, so a whole session is captured.
-- **Your voice too.** Records everything you hear, plus your microphone with its own
-  volume control.
+- **Light enough to forget about.** Your screen is captured and encoded on your graphics
+  card's built-in video encoder, so the work never lands on your CPU. Clipee is designed
+  to use a fraction of the CPU, GPU and memory of full recording suites, and won't slow
+  down what you're doing.
+- **Always ready.** Recording starts the moment you open Clipee. Keep the last 30
+  seconds or the last 10 minutes; you choose.
+- **Instant saves.** Clips are cut straight from the recording, with no re-encoding and
+  no waiting. They're ordinary MP4 files that play and upload anywhere.
+- **Hands-free mode.** Don't want to press anything? Continuous mode saves a clip every
+  few minutes, back to back, so nothing slips through.
+- **Hear it all.** Records everything your PC plays, plus your microphone with its own
+  volume control, so the reactions make it into the clip too.
 - **Any GPU.** Works with NVIDIA, AMD and Intel graphics.
-- **Tiny.** One ~1 MB program. No installer, no background services, no telemetry.
+- **Tiny and private.** One ~1 MB program. No installer, no background services, no
+  account, no telemetry. Clips never leave your PC unless you share them.
 
 ## How it works
 
-1. **Run Clipee.** An icon appears in the tray and recording starts.
-2. **Play.** Clipee keeps the last few minutes on your disk, never in your RAM, and
-   quietly drops the older footage.
-3. **Press Alt+F10.** The clip lands in `Videos\Clipee`, ready to share.
+1. **Open Clipee.** An icon appears in the tray and it starts keeping the last few
+   minutes, on your disk and not in your memory, quietly letting older footage go.
+2. **Live your life.** Work, call, watch, play, build.
+3. **Something happens? Press Alt+F10.** The moment lands in `Videos\Clipee`, ready to
+   share.
 
 ## Install
 
@@ -91,8 +108,8 @@ Click a "Clip saved" notification to open your clips.
 
 - The mouse cursor isn't drawn into clips.
 - HDR screens are recorded in SDR.
-- A few games in exclusive fullscreen may not be capturable; borderless windowed always
-  works.
+- A few apps running in exclusive fullscreen mode may not be capturable; windowed and
+  borderless always work.
 - Switching monitors starts a fresh recording.
 
 ## Build from source

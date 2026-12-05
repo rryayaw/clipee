@@ -2,7 +2,7 @@
 name = "clipee"
 version = "0.1.0"
 edition = "2024"
-description = "Lightweight always-on game clip recorder for Windows"
+description = "Always-on screen recorder for Windows that clips the moment after it happens"
 license = "MIT"
 
 [dependencies]
