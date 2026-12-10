@@ -102,13 +102,3 @@ pub fn fmt_duration(secs: f64) -> String {
     let s = secs.round() as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
-
-pub fn fmt_clip_len(secs: u32) -> String {
-    if secs < 60 {
-        format!("{secs} s")
-    } else if secs.is_multiple_of(60) {
-        format!("{} min", secs / 60)
-    } else {
-        format!("{}:{:02} min", secs / 60, secs % 60)
-    }
-}

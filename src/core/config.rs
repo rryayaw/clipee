@@ -13,6 +13,17 @@ pub const MAX_MIC_VOLUME: u32 = 200;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const MIC_VOLUME_PRESETS: [u32; 7] = [25, 50, 75, 100, 125, 150, 200];
 
+/// "2 min" style clip length.
+pub fn fmt_clip_len(secs: u32) -> String {
+    if secs < 60 {
+        format!("{secs} s")
+    } else if secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{}:{:02} min", secs / 60, secs % 60)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {

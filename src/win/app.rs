@@ -1,14 +1,15 @@
 //! Main thread: hidden window, tray menu, global hotkey, and the worker threads.
 
-use crate::core::config::{CLIP_PRESETS, Config, MIC_VOLUME_PRESETS, Mode};
+use crate::core::config::{CLIP_PRESETS, Config, MIC_VOLUME_PRESETS, Mode, fmt_clip_len};
 use crate::core::export::export_clip;
 use crate::core::hotkey::Hotkey;
+use crate::core::panel::{self as panel_ui, Action, Health, Mic, PanelModel};
 use crate::core::recorder::{ClipJob, Recorder};
 use crate::core::segment::Sample;
 use crate::log;
 use crate::win::audio::{self, MicSettings};
-use crate::win::util::{self, fmt_clip_len, fmt_duration, wide, wide_path};
-use crate::win::{devices, popup, tray, video};
+use crate::win::util::{self, fmt_duration, wide_path};
+use crate::win::{devices, panel, popup, tray, video};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -18,7 +19,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFShutdown, MFStartup};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
@@ -41,24 +42,11 @@ pub const WM_TRAY: u32 = WM_APP + 1;
 const WM_NOTES: u32 = WM_APP + 2;
 const WM_SET_HOTKEY: u32 = WM_APP + 3;
 const WM_POPUP_CLOSED: u32 = WM_APP + 4;
+const WM_PANEL_ACTION: u32 = WM_APP + 5;
 const HOTKEY_ID: i32 = 1;
 const NIN_SELECT: u32 = WM_USER;
 const NIN_KEYSELECT: u32 = WM_USER + 1;
 const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
-
-const CMD_SAVE: u32 = 1;
-const CMD_OPEN_FOLDER: u32 = 2;
-const CMD_HOTKEY: u32 = 3;
-const CMD_FOLDER: u32 = 4;
-const CMD_QUIT: u32 = 5;
-const CMD_CLIP_LEN: u32 = 100;
-const CMD_MODE_HOTKEY: u32 = 200;
-const CMD_MODE_CONTINUOUS: u32 = 201;
-const CMD_MONITOR: u32 = 300;
-const CMD_MIC_OFF: u32 = 400;
-const CMD_MIC_DEFAULT: u32 = 401;
-const CMD_MIC_DEVICE: u32 = 402;
-const CMD_MIC_VOLUME: u32 = 500;
 
 /// Messages for the recorder thread.
 pub enum RecMsg {
@@ -143,6 +131,21 @@ impl Status {
 
     pub fn set_encoder(&self, name: &str) {
         self.inner.lock().unwrap().encoder = name.to_string();
+    }
+
+    /// Overall state and a plain-language explanation for the panel.
+    fn health(&self) -> (Health, Option<String>) {
+        let s = self.inner.lock().unwrap();
+        match (&s.video_error, &s.audio_error) {
+            (Some(e), _) => (Health::Stopped, Some(panel_ui::friendly_video_error(e))),
+            (None, Some(_)) => (
+                Health::Degraded,
+                Some(
+                    "System sound isn't being recorded. Clips still get video and your mic.".into(),
+                ),
+            ),
+            (None, None) => (Health::Recording, None),
+        }
     }
 
     fn line(&self) -> String {
@@ -288,8 +291,8 @@ struct App {
     hotkey_registered: bool,
     popup_open: bool,
     taskbar_created: u32,
-    /// Filled when the menu opens, so menu ids map back to devices.
-    menu_mics: Vec<devices::Mic>,
+    /// Filled when the panel opens, so `Action::MicDevice` indexes map back to devices.
+    mics: Vec<devices::Mic>,
 }
 
 thread_local! {
@@ -421,194 +424,53 @@ fn try_register(hwnd: HWND, hk: &Hotkey) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------
-// Menu
+// Tray panel
 
-fn append(menu: HMENU, id: u32, text: &str, checked: bool, enabled: bool) {
-    let mut flags = MF_STRING;
-    if checked {
-        flags |= MF_CHECKED;
-    }
-    if !enabled {
-        flags |= MF_GRAYED;
-    }
-    let t = wide(text);
-    unsafe {
-        let _ = AppendMenuW(menu, flags, id as usize, PCWSTR(t.as_ptr()));
-    }
-}
-
-fn append_sub(menu: HMENU, sub: HMENU, text: &str) {
-    let t = wide(text);
-    unsafe {
-        let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, PCWSTR(t.as_ptr()));
-    }
-}
-
-fn separator(menu: HMENU) {
-    unsafe {
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    }
-}
-
-fn build_menu(app: &mut App) -> Result<HMENU> {
+/// Snapshot what the panel shows. Re-lists devices so plugged-in mics appear.
+fn panel_model(app: &mut App) -> PanelModel {
+    let (health, detail) = app.status.health();
+    app.mics = devices::mics().unwrap_or_default();
+    let monitors = devices::monitors()
+        .map(|list| list.iter().enumerate().map(|(i, m)| m.label(i)).collect())
+        .unwrap_or_default();
     let cfg = &app.cfg;
-    unsafe {
-        let menu = CreatePopupMenu()?;
-        append(menu, 0, &app.status.line(), false, false);
-        separator(menu);
-        let save_label = match cfg.mode {
-            Mode::Hotkey => format!(
-                "Save last {} now\t{}",
-                fmt_clip_len(cfg.clip_secs),
-                cfg.hotkey
-            ),
-            Mode::Continuous => format!("Save last {} now", fmt_clip_len(cfg.clip_secs)),
-        };
-        append(menu, CMD_SAVE, &save_label, false, true);
-        append(menu, CMD_OPEN_FOLDER, "Open clips folder", false, true);
-        separator(menu);
-
-        let len = CreatePopupMenu()?;
-        for (i, secs) in CLIP_PRESETS.iter().enumerate() {
-            append(
-                len,
-                CMD_CLIP_LEN + i as u32,
-                &fmt_clip_len(*secs),
-                cfg.clip_secs == *secs,
-                true,
-            );
+    let mic = if !cfg.mic_enabled {
+        Mic::Off
+    } else {
+        match &cfg.mic_device {
+            None => Mic::Default,
+            Some(id) => match app.mics.iter().position(|m| &m.id == id) {
+                Some(i) => Mic::Device(i),
+                None => Mic::Missing,
+            },
         }
-        if !CLIP_PRESETS.contains(&cfg.clip_secs) {
-            append(
-                len,
-                0,
-                &format!("{} (custom)", fmt_clip_len(cfg.clip_secs)),
-                true,
-                false,
-            );
-        }
-        append_sub(
-            menu,
-            len,
-            &format!("Clip length: {}", fmt_clip_len(cfg.clip_secs)),
-        );
-
-        let mode = CreatePopupMenu()?;
-        append(
-            mode,
-            CMD_MODE_HOTKEY,
-            "Save when I press the hotkey",
-            cfg.mode == Mode::Hotkey,
-            true,
-        );
-        append(
-            mode,
-            CMD_MODE_CONTINUOUS,
-            &format!("Save automatically every {}", fmt_clip_len(cfg.clip_secs)),
-            cfg.mode == Mode::Continuous,
-            true,
-        );
-        append_sub(menu, mode, "Mode");
-
-        let mons = CreatePopupMenu()?;
-        match devices::monitors() {
-            Ok(list) if !list.is_empty() => {
-                for (i, m) in list.iter().enumerate() {
-                    let current = (cfg.monitor as usize).min(list.len() - 1) == i;
-                    append(mons, CMD_MONITOR + i as u32, &m.label(i), current, true);
-                }
-            }
-            _ => append(mons, 0, "No monitors found", false, false),
-        }
-        append_sub(menu, mons, "Screen");
-
-        let mic = CreatePopupMenu()?;
-        append(mic, CMD_MIC_OFF, "Off", !cfg.mic_enabled, true);
-        append(
-            mic,
-            CMD_MIC_DEFAULT,
-            "Windows default",
-            cfg.mic_enabled && cfg.mic_device.is_none(),
-            true,
-        );
-        app.menu_mics = devices::mics().unwrap_or_default();
-        for (i, m) in app.menu_mics.iter().enumerate() {
-            let checked = cfg.mic_enabled && cfg.mic_device.as_deref() == Some(m.id.as_str());
-            append(mic, CMD_MIC_DEVICE + i as u32, &m.name, checked, true);
-        }
-        if let Some(id) = &cfg.mic_device
-            && !app.menu_mics.iter().any(|m| &m.id == id)
-        {
-            append(mic, 0, "Chosen mic is unplugged", cfg.mic_enabled, false);
-        }
-        append_sub(menu, mic, "Microphone");
-
-        let vol = CreatePopupMenu()?;
-        for (i, v) in MIC_VOLUME_PRESETS.iter().enumerate() {
-            append(
-                vol,
-                CMD_MIC_VOLUME + i as u32,
-                &format!("{v}%"),
-                cfg.mic_volume == *v,
-                cfg.mic_enabled,
-            );
-        }
-        append_sub(menu, vol, &format!("Mic volume: {}%", cfg.mic_volume));
-
-        separator(menu);
-        append(
-            menu,
-            CMD_HOTKEY,
-            &format!("Change hotkey ({})\u{2026}", cfg.hotkey),
-            false,
-            true,
-        );
-        let folder = cfg.save_dir.display().to_string();
-        append(
-            menu,
-            CMD_FOLDER,
-            &format!("Save clips to: {}\u{2026}", shorten(&folder, 40)),
-            false,
-            true,
-        );
-        separator(menu);
-        append(menu, CMD_QUIT, "Quit Clipee", false, true);
-        Ok(menu)
+    };
+    PanelModel {
+        health,
+        detail,
+        clip_secs: cfg.clip_secs,
+        mode: cfg.mode,
+        hotkey: cfg.hotkey.clone(),
+        monitors,
+        monitor: cfg.monitor as usize,
+        mic,
+        mics: app.mics.iter().map(|m| m.name.clone()).collect(),
+        mic_volume: cfg.mic_volume,
+        save_dir: cfg.save_dir.display().to_string(),
     }
 }
 
-fn shorten(s: &str, max: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= max {
-        return s.to_string();
+fn toggle_panel(hwnd: HWND) {
+    if let Some(model) = with_app(panel_model) {
+        panel::toggle(hwnd, WM_PANEL_ACTION, model);
     }
-    let tail: String = chars[chars.len() - (max - 1)..].iter().collect();
-    format!("\u{2026}{tail}")
 }
 
-fn show_menu(hwnd: HWND) {
-    let Some(menu) = with_app(|app| build_menu(app).ok()).flatten() else {
-        return;
-    };
-    let cmd = unsafe {
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-            pt.x,
-            pt.y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-        cmd.0 as u32
-    };
-    if cmd != 0 {
-        handle_command(hwnd, cmd);
+fn refresh_panel() {
+    if panel::is_open()
+        && let Some(model) = with_app(panel_model)
+    {
+        panel::update(model);
     }
 }
 
@@ -660,20 +522,20 @@ fn check_writable(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn handle_command(hwnd: HWND, cmd: u32) {
-    match cmd {
-        CMD_SAVE => {
+fn handle_action(hwnd: HWND, action: Action) {
+    match action {
+        Action::Save => {
             with_app(|app| {
                 let _ = app.rec_tx.send(RecMsg::Clip);
             });
         }
-        CMD_OPEN_FOLDER => {
+        Action::OpenFolder => {
             if let Some(dir) = with_app(|app| app.cfg.save_dir.clone()) {
                 open_folder(&dir);
             }
         }
-        CMD_QUIT => quit(hwnd),
-        CMD_HOTKEY => {
+        Action::Quit => quit(hwnd),
+        Action::ChangeHotkey => {
             let current = with_app(|app| {
                 if app.popup_open {
                     return None;
@@ -692,7 +554,7 @@ fn handle_command(hwnd: HWND, cmd: u32) {
                 });
             }
         }
-        CMD_FOLDER => {
+        Action::ChangeFolder => {
             let Some(current) = with_app(|app| app.cfg.save_dir.clone()) else {
                 return;
             };
@@ -709,8 +571,7 @@ fn handle_command(hwnd: HWND, cmd: u32) {
                 }
             }
         }
-        c if (CMD_CLIP_LEN..CMD_CLIP_LEN + CLIP_PRESETS.len() as u32).contains(&c) => {
-            let secs = CLIP_PRESETS[(c - CMD_CLIP_LEN) as usize];
+        Action::ClipLen(secs) if CLIP_PRESETS.contains(&secs) => {
             with_app(|app| {
                 app.cfg.clip_secs = secs;
                 app.save_config();
@@ -718,12 +579,7 @@ fn handle_command(hwnd: HWND, cmd: u32) {
                 app.refresh_tip();
             });
         }
-        CMD_MODE_HOTKEY | CMD_MODE_CONTINUOUS => {
-            let mode = if cmd == CMD_MODE_HOTKEY {
-                Mode::Hotkey
-            } else {
-                Mode::Continuous
-            };
+        Action::Mode(mode) => {
             with_app(|app| {
                 app.cfg.mode = mode;
                 app.save_config();
@@ -731,8 +587,8 @@ fn handle_command(hwnd: HWND, cmd: u32) {
                 app.refresh_tip();
             });
         }
-        c if (CMD_MONITOR..CMD_MONITOR + 32).contains(&c) => {
-            let index = c - CMD_MONITOR;
+        Action::Monitor(index) => {
+            let index = index as u32;
             with_app(|app| {
                 if app.cfg.monitor != index {
                     app.cfg.monitor = index;
@@ -741,19 +597,19 @@ fn handle_command(hwnd: HWND, cmd: u32) {
                 }
             });
         }
-        CMD_MIC_OFF | CMD_MIC_DEFAULT => {
+        Action::MicOff | Action::MicDefault => {
             with_app(|app| {
-                app.cfg.mic_enabled = cmd == CMD_MIC_DEFAULT;
-                if cmd == CMD_MIC_DEFAULT {
+                app.cfg.mic_enabled = action == Action::MicDefault;
+                if action == Action::MicDefault {
                     app.cfg.mic_device = None;
                 }
                 app.save_config();
                 app.update_mic();
             });
         }
-        c if (CMD_MIC_DEVICE..CMD_MIC_VOLUME).contains(&c) => {
+        Action::MicDevice(index) => {
             with_app(|app| {
-                if let Some(m) = app.menu_mics.get((c - CMD_MIC_DEVICE) as usize) {
+                if let Some(m) = app.mics.get(index) {
                     app.cfg.mic_enabled = true;
                     app.cfg.mic_device = Some(m.id.clone());
                     app.save_config();
@@ -761,14 +617,15 @@ fn handle_command(hwnd: HWND, cmd: u32) {
                 }
             });
         }
-        c if (CMD_MIC_VOLUME..CMD_MIC_VOLUME + MIC_VOLUME_PRESETS.len() as u32).contains(&c) => {
+        Action::MicVolume(volume) if MIC_VOLUME_PRESETS.contains(&volume) => {
             with_app(|app| {
-                app.cfg.mic_volume = MIC_VOLUME_PRESETS[(c - CMD_MIC_VOLUME) as usize];
+                app.cfg.mic_volume = volume;
                 app.save_config();
                 app.update_mic();
             });
         }
-        _ => {}
+        // Toggles are handled inside the panel; out-of-range values are ignored.
+        Action::Toggle(_) | Action::ClipLen(_) | Action::MicVolume(_) => {}
     }
 }
 
@@ -787,14 +644,22 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_TRAY => {
             let event = (lparam.0 & 0xFFFF) as u32;
             match event {
-                WM_CONTEXTMENU | WM_RBUTTONUP => show_menu(hwnd),
-                NIN_SELECT | NIN_KEYSELECT => show_menu(hwnd),
+                // Version 4 icons send WM_CONTEXTMENU for right-click and NIN_SELECT
+                // for left-click, after the raw button messages.
+                WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT => toggle_panel(hwnd),
                 WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK => {
                     if let Some(dir) = with_app(|app| app.cfg.save_dir.clone()) {
                         open_folder(&dir);
                     }
                 }
                 _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_PANEL_ACTION => {
+            if let Some(action) = Action::decode(wparam.0) {
+                handle_action(hwnd, action);
+                refresh_panel();
             }
             LRESULT(0)
         }
@@ -816,6 +681,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 tray::balloon(hwnd, &n.title, &n.text, n.error);
             }
             with_app(|app| app.refresh_tip());
+            refresh_panel();
             LRESULT(0)
         }
         WM_SET_HOTKEY => {
@@ -942,6 +808,7 @@ pub fn run() -> Result<()> {
         };
         RegisterClassW(&wc);
         popup::register_class();
+        panel::register_class();
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
@@ -980,7 +847,7 @@ pub fn run() -> Result<()> {
         hotkey_registered: false,
         popup_open: false,
         taskbar_created,
-        menu_mics: Vec::new(),
+        mics: Vec::new(),
     };
     tray::add(hwnd, WM_TRAY, icon, &app.tooltip());
     app.register_hotkey();

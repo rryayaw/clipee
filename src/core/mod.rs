@@ -6,6 +6,7 @@ pub mod export;
 pub mod hotkey;
 pub mod icon;
 pub mod mixer;
+pub mod panel;
 pub mod recorder;
 pub mod segment;
 

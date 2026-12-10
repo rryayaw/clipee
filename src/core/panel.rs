@@ -1,0 +1,746 @@
+//! The tray panel's content and layout, kept free of Windows APIs so it can be tested
+//! anywhere. `win::panel` draws the items this produces and reports clicks back as
+//! `Action`s.
+//!
+//! All sizes are in device-independent pixels (1/96 inch).
+
+use crate::core::config::{CLIP_PRESETS, MIC_VOLUME_PRESETS, Mode, fmt_clip_len};
+
+pub const WIDTH: f32 = 320.0;
+const PAD: f32 = 12.0;
+const HEADER_H: f32 = 44.0;
+const SAVE_H: f32 = 44.0;
+const ROW_H: f32 = 36.0;
+const OPTION_H: f32 = 32.0;
+const FOOTER_H: f32 = 36.0;
+const LABEL_W: f32 = 96.0;
+/// Longest device list shown; more would push the panel off small screens.
+const MAX_OPTIONS: usize = 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+}
+
+/// How the recording pipeline is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Recording,
+    /// Recording, but something is missing (e.g. system sound).
+    Degraded,
+    Stopped,
+}
+
+/// Settings that open a list inside the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Screen,
+    Mic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Save,
+    OpenFolder,
+    ChangeHotkey,
+    ChangeFolder,
+    Quit,
+    ClipLen(u32),
+    Mode(Mode),
+    Monitor(usize),
+    MicOff,
+    MicDefault,
+    MicDevice(usize),
+    MicVolume(u32),
+    Toggle(Section),
+}
+
+impl Action {
+    /// Actions that hand off to something else (a dialog, Explorer, quitting) close the
+    /// panel; setting changes keep it open so the result is visible.
+    pub fn closes_panel(self) -> bool {
+        matches!(
+            self,
+            Action::Save
+                | Action::OpenFolder
+                | Action::ChangeHotkey
+                | Action::ChangeFolder
+                | Action::Quit
+        )
+    }
+
+    /// Pack into a window-message parameter.
+    pub fn encode(self) -> usize {
+        let (tag, value): (usize, usize) = match self {
+            Action::Save => (1, 0),
+            Action::OpenFolder => (2, 0),
+            Action::ChangeHotkey => (3, 0),
+            Action::ChangeFolder => (4, 0),
+            Action::Quit => (5, 0),
+            Action::ClipLen(s) => (6, s as usize),
+            Action::Mode(Mode::Hotkey) => (7, 0),
+            Action::Mode(Mode::Continuous) => (7, 1),
+            Action::Monitor(i) => (8, i),
+            Action::MicOff => (9, 0),
+            Action::MicDefault => (10, 0),
+            Action::MicDevice(i) => (11, i),
+            Action::MicVolume(v) => (12, v as usize),
+            Action::Toggle(Section::Screen) => (13, 0),
+            Action::Toggle(Section::Mic) => (13, 1),
+        };
+        (tag << 24) | (value & 0xFF_FFFF)
+    }
+
+    pub fn decode(raw: usize) -> Option<Action> {
+        let value = raw & 0xFF_FFFF;
+        Some(match raw >> 24 {
+            1 => Action::Save,
+            2 => Action::OpenFolder,
+            3 => Action::ChangeHotkey,
+            4 => Action::ChangeFolder,
+            5 => Action::Quit,
+            6 => Action::ClipLen(value as u32),
+            7 if value == 0 => Action::Mode(Mode::Hotkey),
+            7 if value == 1 => Action::Mode(Mode::Continuous),
+            8 => Action::Monitor(value),
+            9 => Action::MicOff,
+            10 => Action::MicDefault,
+            11 => Action::MicDevice(value),
+            12 => Action::MicVolume(value as u32),
+            13 if value == 0 => Action::Toggle(Section::Screen),
+            13 if value == 1 => Action::Toggle(Section::Mic),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mic {
+    Off,
+    Default,
+    Device(usize),
+    /// The chosen device isn't plugged in.
+    Missing,
+}
+
+/// Everything the panel shows, snapshotted from the app's state.
+#[derive(Clone, Debug)]
+pub struct PanelModel {
+    pub health: Health,
+    /// Plain-language explanation when `health` isn't `Recording`.
+    pub detail: Option<String>,
+    pub clip_secs: u32,
+    pub mode: Mode,
+    pub hotkey: String,
+    pub monitors: Vec<String>,
+    pub monitor: usize,
+    pub mic: Mic,
+    pub mics: Vec<String>,
+    pub mic_volume: u32,
+    pub save_dir: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chevron {
+    /// Opens something else (a dialog).
+    Right,
+    /// Expands a list in place.
+    Down,
+    Up,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Folder,
+    Power,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Element {
+    Header {
+        subtitle: String,
+        health: Health,
+    },
+    Notice {
+        text: String,
+        health: Health,
+    },
+    SaveButton {
+        label: String,
+        hint: Option<String>,
+    },
+    Divider,
+    Label(String),
+    /// Background of a segmented control; its `Segment`s follow it.
+    Track,
+    Segment {
+        text: String,
+        selected: bool,
+        enabled: bool,
+    },
+    Row {
+        label: String,
+        value: String,
+        chevron: Chevron,
+    },
+    Choice {
+        text: String,
+        selected: bool,
+    },
+    FooterButton {
+        text: String,
+        icon: Icon,
+        danger: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub rect: Rect,
+    pub element: Element,
+    pub action: Option<Action>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Layout {
+    pub items: Vec<Item>,
+    pub height: f32,
+}
+
+impl Layout {
+    /// Index of the clickable item under a point.
+    pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        self.items.iter().position(|item| {
+            item.action.is_some()
+                && item.rect.contains(x, y)
+                && !matches!(item.element, Element::Segment { enabled: false, .. })
+        })
+    }
+}
+
+/// "1m"-style length for the compact segmented control.
+fn short_len(secs: u32) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs.is_multiple_of(60) {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
+/// The last two parts of a folder path ("Videos\Clipee"), which is what people recognise.
+pub fn folder_label(path: &str) -> String {
+    let parts: Vec<&str> = path.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    match parts.len() {
+        0 => path.to_string(),
+        1 => parts[0].to_string(),
+        n => format!("{}\\{}", parts[n - 2], parts[n - 1]),
+    }
+}
+
+/// Turn a pipeline error into something a person can act on. The raw text still goes
+/// to the log.
+pub fn friendly_video_error(raw: &str) -> String {
+    let r = raw.to_ascii_lowercase();
+    if r.contains("h.264 encoder") || r.contains("hardware video encoder") {
+        "No hardware video encoder found. Updating your graphics driver usually fixes this.".into()
+    } else if r.contains("direct3d") || r.contains("video processor") {
+        "Your graphics card or driver can't capture the screen. Try updating the driver.".into()
+    } else if r.contains("no monitor") {
+        "No screen found to record.".into()
+    } else if r.contains("desktop duplication") {
+        "Windows isn't allowing screen capture right now. Retrying\u{2026}".into()
+    } else {
+        "Screen recording stopped. Retrying\u{2026}".into()
+    }
+}
+
+fn mic_value(m: &PanelModel) -> String {
+    match &m.mic {
+        Mic::Off => "Off".into(),
+        Mic::Default => "Windows default".into(),
+        Mic::Device(i) => m
+            .mics
+            .get(*i)
+            .cloned()
+            .unwrap_or_else(|| "Unplugged".into()),
+        Mic::Missing => "Unplugged".into(),
+    }
+}
+
+struct Builder {
+    items: Vec<Item>,
+    y: f32,
+}
+
+impl Builder {
+    fn push(&mut self, rect: Rect, element: Element, action: Option<Action>) {
+        self.items.push(Item {
+            rect,
+            element,
+            action,
+        });
+    }
+
+    /// A label on the left and a segmented control filling the rest of the row.
+    fn segmented(&mut self, label: &str, options: Vec<(String, bool, Action)>, enabled: bool) {
+        let y = self.y;
+        self.push(
+            Rect::new(PAD + 4.0, y, LABEL_W - 4.0, ROW_H),
+            Element::Label(label.into()),
+            None,
+        );
+        let track = Rect::new(
+            PAD + LABEL_W,
+            y + 4.0,
+            WIDTH - 2.0 * PAD - LABEL_W,
+            ROW_H - 8.0,
+        );
+        self.push(track, Element::Track, None);
+        let inner = 2.0;
+        let seg_w = (track.w - 2.0 * inner) / options.len() as f32;
+        for (i, (text, selected, action)) in options.into_iter().enumerate() {
+            self.push(
+                Rect::new(
+                    track.x + inner + seg_w * i as f32,
+                    track.y + inner,
+                    seg_w,
+                    track.h - 2.0 * inner,
+                ),
+                Element::Segment {
+                    text,
+                    selected,
+                    enabled,
+                },
+                Some(action),
+            );
+        }
+        self.y += ROW_H;
+    }
+
+    fn row(&mut self, label: &str, value: String, chevron: Chevron, action: Action) {
+        self.push(
+            Rect::new(PAD, self.y, WIDTH - 2.0 * PAD, ROW_H),
+            Element::Row {
+                label: label.into(),
+                value,
+                chevron,
+            },
+            Some(action),
+        );
+        self.y += ROW_H;
+    }
+
+    fn choice(&mut self, text: String, selected: bool, action: Action) {
+        self.push(
+            Rect::new(PAD, self.y, WIDTH - 2.0 * PAD, OPTION_H),
+            Element::Choice { text, selected },
+            Some(action),
+        );
+        self.y += OPTION_H;
+    }
+
+    fn divider(&mut self) {
+        self.push(
+            Rect::new(PAD + 4.0, self.y, WIDTH - 2.0 * PAD - 8.0, 1.0),
+            Element::Divider,
+            None,
+        );
+    }
+}
+
+pub fn layout(m: &PanelModel, expanded: Option<Section>) -> Layout {
+    let mut b = Builder {
+        items: Vec::new(),
+        y: PAD,
+    };
+    let full = WIDTH - 2.0 * PAD;
+    let len = fmt_clip_len(m.clip_secs);
+
+    let subtitle = match m.mode {
+        Mode::Hotkey => format!("Keeping the last {len}"),
+        Mode::Continuous => format!("Saving every {len}"),
+    };
+    b.push(
+        Rect::new(PAD, b.y, full, HEADER_H),
+        Element::Header {
+            subtitle,
+            health: m.health,
+        },
+        None,
+    );
+    b.y += HEADER_H;
+
+    if let (Some(text), false) = (&m.detail, m.health == Health::Recording) {
+        b.y += 6.0;
+        b.push(
+            Rect::new(PAD, b.y, full, 48.0),
+            Element::Notice {
+                text: text.clone(),
+                health: m.health,
+            },
+            None,
+        );
+        b.y += 48.0;
+    }
+
+    b.y += 10.0;
+    b.push(
+        Rect::new(PAD, b.y, full, SAVE_H),
+        Element::SaveButton {
+            label: format!("Save last {len}"),
+            hint: (m.mode == Mode::Hotkey).then(|| m.hotkey.clone()),
+        },
+        Some(Action::Save),
+    );
+    b.y += SAVE_H + 10.0;
+    b.divider();
+    b.y += 7.0;
+
+    b.segmented(
+        "Clip length",
+        CLIP_PRESETS
+            .iter()
+            .map(|&s| (short_len(s), s == m.clip_secs, Action::ClipLen(s)))
+            .collect(),
+        true,
+    );
+    b.segmented(
+        "Mode",
+        vec![
+            (
+                "Hotkey".into(),
+                m.mode == Mode::Hotkey,
+                Action::Mode(Mode::Hotkey),
+            ),
+            (
+                "Auto-save".into(),
+                m.mode == Mode::Continuous,
+                Action::Mode(Mode::Continuous),
+            ),
+        ],
+        true,
+    );
+
+    let open = |s| expanded == Some(s);
+    let chevron = |s| if open(s) { Chevron::Up } else { Chevron::Down };
+
+    let screen = m
+        .monitors
+        .get(m.monitor.min(m.monitors.len().saturating_sub(1)))
+        .cloned()
+        .unwrap_or_else(|| "None found".into());
+    b.row(
+        "Screen",
+        screen,
+        chevron(Section::Screen),
+        Action::Toggle(Section::Screen),
+    );
+    if open(Section::Screen) {
+        let current = m.monitor.min(m.monitors.len().saturating_sub(1));
+        for (i, name) in m.monitors.iter().take(MAX_OPTIONS).enumerate() {
+            b.choice(name.clone(), i == current, Action::Monitor(i));
+        }
+        b.y += 4.0;
+    }
+
+    b.row(
+        "Microphone",
+        mic_value(m),
+        chevron(Section::Mic),
+        Action::Toggle(Section::Mic),
+    );
+    if open(Section::Mic) {
+        b.choice("Off".into(), m.mic == Mic::Off, Action::MicOff);
+        b.choice(
+            "Windows default".into(),
+            m.mic == Mic::Default,
+            Action::MicDefault,
+        );
+        for (i, name) in m.mics.iter().take(MAX_OPTIONS).enumerate() {
+            b.choice(name.clone(), m.mic == Mic::Device(i), Action::MicDevice(i));
+        }
+        b.segmented(
+            "Mic volume",
+            MIC_VOLUME_PRESETS
+                .iter()
+                .map(|&v| (v.to_string(), v == m.mic_volume, Action::MicVolume(v)))
+                .collect(),
+            m.mic != Mic::Off,
+        );
+        b.y += 4.0;
+    }
+
+    b.row(
+        "Hotkey",
+        m.hotkey.clone(),
+        Chevron::Right,
+        Action::ChangeHotkey,
+    );
+    b.row(
+        "Save clips to",
+        folder_label(&m.save_dir),
+        Chevron::Right,
+        Action::ChangeFolder,
+    );
+
+    b.y += 6.0;
+    b.divider();
+    b.y += 7.0;
+    let half = (full - 8.0) / 2.0;
+    b.push(
+        Rect::new(PAD, b.y, half, FOOTER_H),
+        Element::FooterButton {
+            text: "Open clips".into(),
+            icon: Icon::Folder,
+            danger: false,
+        },
+        Some(Action::OpenFolder),
+    );
+    b.push(
+        Rect::new(PAD + half + 8.0, b.y, half, FOOTER_H),
+        Element::FooterButton {
+            text: "Quit Clipee".into(),
+            icon: Icon::Power,
+            danger: true,
+        },
+        Some(Action::Quit),
+    );
+    b.y += FOOTER_H + PAD;
+
+    Layout {
+        height: b.y,
+        items: b.items,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> PanelModel {
+        PanelModel {
+            health: Health::Recording,
+            detail: None,
+            clip_secs: 120,
+            mode: Mode::Hotkey,
+            hotkey: "Alt+F10".into(),
+            monitors: vec!["Screen 1 (1920×1080, main)".into(), "Screen 2".into()],
+            monitor: 0,
+            mic: Mic::Default,
+            mics: vec!["Headset".into(), "USB mic".into()],
+            mic_volume: 100,
+            save_dir: r"C:\Users\someone\Videos\Clipee".into(),
+        }
+    }
+
+    fn actions(l: &Layout) -> Vec<Action> {
+        l.items.iter().filter_map(|i| i.action).collect()
+    }
+
+    #[test]
+    fn every_item_fits_inside_the_panel_and_clickables_do_not_overlap() {
+        let m = model();
+        for expanded in [None, Some(Section::Screen), Some(Section::Mic)] {
+            let l = layout(&m, expanded);
+            for item in &l.items {
+                let r = item.rect;
+                assert!(r.x >= 0.0 && r.right() <= WIDTH, "{item:?}");
+                assert!(r.y >= 0.0 && r.bottom() <= l.height, "{item:?}");
+            }
+            let clickable: Vec<&Item> = l.items.iter().filter(|i| i.action.is_some()).collect();
+            for (i, a) in clickable.iter().enumerate() {
+                for b in &clickable[i + 1..] {
+                    // Neighbouring segments share an edge; allow for float rounding.
+                    const EPS: f32 = 0.01;
+                    let overlap = a.rect.x + EPS < b.rect.right()
+                        && b.rect.x + EPS < a.rect.right()
+                        && a.rect.y + EPS < b.rect.bottom()
+                        && b.rect.y + EPS < a.rect.bottom();
+                    assert!(!overlap, "{a:?} overlaps {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn panel_width_is_fixed_regardless_of_long_text() {
+        let mut m = model();
+        m.save_dir = format!(r"C:\{}\Clipee", "very long folder name ".repeat(20));
+        m.health = Health::Stopped;
+        m.detail = Some("x".repeat(500));
+        let l = layout(&m, None);
+        assert!(l.items.iter().all(|i| i.rect.right() <= WIDTH));
+        assert!(l.height < 480.0, "height {}", l.height);
+    }
+
+    #[test]
+    fn hit_testing_finds_the_save_button_and_skips_labels() {
+        let l = layout(&model(), None);
+        let save = l
+            .items
+            .iter()
+            .find(|i| matches!(i.element, Element::SaveButton { .. }))
+            .unwrap();
+        let idx = l.hit(save.rect.x + 5.0, save.rect.y + 5.0).unwrap();
+        assert_eq!(l.items[idx].action, Some(Action::Save));
+        let label = l
+            .items
+            .iter()
+            .find(|i| matches!(i.element, Element::Label(_)))
+            .unwrap();
+        assert_eq!(l.hit(label.rect.x + 2.0, label.rect.y + 2.0), None);
+        assert_eq!(l.hit(-1.0, -1.0), None);
+    }
+
+    #[test]
+    fn current_settings_are_marked_selected() {
+        let l = layout(&model(), None);
+        let selected: Vec<&str> = l
+            .items
+            .iter()
+            .filter_map(|i| match &i.element {
+                Element::Segment {
+                    text,
+                    selected: true,
+                    ..
+                } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selected, ["2m", "Hotkey"]);
+    }
+
+    #[test]
+    fn expanding_shows_choices_only_for_that_section() {
+        let m = model();
+        let closed = actions(&layout(&m, None));
+        assert!(!closed.contains(&Action::Monitor(1)));
+        assert!(!closed.contains(&Action::MicDevice(0)));
+
+        let screen = actions(&layout(&m, Some(Section::Screen)));
+        assert!(screen.contains(&Action::Monitor(0)) && screen.contains(&Action::Monitor(1)));
+        assert!(!screen.contains(&Action::MicDevice(0)));
+
+        let mic = actions(&layout(&m, Some(Section::Mic)));
+        for a in [
+            Action::MicOff,
+            Action::MicDefault,
+            Action::MicDevice(0),
+            Action::MicDevice(1),
+            Action::MicVolume(100),
+        ] {
+            assert!(mic.contains(&a), "{a:?}");
+        }
+        assert!(!mic.contains(&Action::Monitor(1)));
+    }
+
+    #[test]
+    fn mic_volume_is_disabled_when_the_mic_is_off() {
+        let mut m = model();
+        m.mic = Mic::Off;
+        let l = layout(&m, Some(Section::Mic));
+        let vol = l
+            .items
+            .iter()
+            .position(|i| i.action == Some(Action::MicVolume(100)))
+            .unwrap();
+        let r = l.items[vol].rect;
+        assert_eq!(l.hit(r.x + 2.0, r.y + 2.0), None);
+    }
+
+    #[test]
+    fn notice_only_appears_when_something_is_wrong() {
+        let mut m = model();
+        m.detail = Some("stale".into());
+        let has_notice = |l: &Layout| {
+            l.items
+                .iter()
+                .any(|i| matches!(i.element, Element::Notice { .. }))
+        };
+        assert!(!has_notice(&layout(&m, None)));
+        m.health = Health::Stopped;
+        assert!(has_notice(&layout(&m, None)));
+    }
+
+    #[test]
+    fn continuous_mode_hides_the_hotkey_hint() {
+        let mut m = model();
+        m.mode = Mode::Continuous;
+        let l = layout(&m, None);
+        let hint = l.items.iter().find_map(|i| match &i.element {
+            Element::SaveButton { hint, .. } => Some(hint.clone()),
+            _ => None,
+        });
+        assert_eq!(hint, Some(None));
+    }
+
+    #[test]
+    fn actions_survive_a_round_trip_through_a_message_parameter() {
+        let all = [
+            Action::Save,
+            Action::OpenFolder,
+            Action::ChangeHotkey,
+            Action::ChangeFolder,
+            Action::Quit,
+            Action::ClipLen(600),
+            Action::Mode(Mode::Hotkey),
+            Action::Mode(Mode::Continuous),
+            Action::Monitor(3),
+            Action::MicOff,
+            Action::MicDefault,
+            Action::MicDevice(7),
+            Action::MicVolume(150),
+            Action::Toggle(Section::Screen),
+            Action::Toggle(Section::Mic),
+        ];
+        for a in all {
+            assert_eq!(Action::decode(a.encode()), Some(a));
+        }
+        assert_eq!(Action::decode(0), None);
+        assert_eq!(Action::decode(99 << 24), None);
+    }
+
+    #[test]
+    fn folder_label_keeps_the_recognisable_end() {
+        assert_eq!(folder_label(r"C:\Users\a\Videos\Clipee"), r"Videos\Clipee");
+        assert_eq!(folder_label(r"D:\"), "D:");
+        assert_eq!(folder_label(r"\\server\share\clips\"), r"share\clips");
+    }
+
+    #[test]
+    fn known_errors_get_plain_explanations() {
+        assert!(
+            friendly_video_error(
+                "creating Direct3D 11 device: The specified device interface or feature level is not supported on this system. (0x887A0004)"
+            )
+            .starts_with("Your graphics card")
+        );
+        assert!(
+            friendly_video_error(
+                "no hardware H.264 encoder found (is the graphics driver installed?)"
+            )
+            .starts_with("No hardware video encoder")
+        );
+        assert!(friendly_video_error("something odd").starts_with("Screen recording stopped"));
+    }
+}
