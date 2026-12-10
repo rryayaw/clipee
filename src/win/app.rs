@@ -1,6 +1,8 @@
 //! Main thread: hidden window, tray menu, global hotkey, and the worker threads.
 
-use crate::core::config::{CLIP_PRESETS, Config, MIC_VOLUME_PRESETS, Mode, fmt_clip_len};
+use crate::core::config::{
+    Config, MAX_CLIP_SECS, MAX_MIC_VOLUME, MIN_CLIP_SECS, Mode, fmt_clip_len,
+};
 use crate::core::export::export_clip;
 use crate::core::hotkey::Hotkey;
 use crate::core::panel::{self as panel_ui, Action, Health, Mic, PanelModel};
@@ -571,7 +573,7 @@ fn handle_action(hwnd: HWND, action: Action) {
                 }
             }
         }
-        Action::ClipLen(secs) if CLIP_PRESETS.contains(&secs) => {
+        Action::ClipLen(secs) if (MIN_CLIP_SECS..=MAX_CLIP_SECS).contains(&secs) => {
             with_app(|app| {
                 app.cfg.clip_secs = secs;
                 app.save_config();
@@ -617,7 +619,7 @@ fn handle_action(hwnd: HWND, action: Action) {
                 }
             });
         }
-        Action::MicVolume(volume) if MIC_VOLUME_PRESETS.contains(&volume) => {
+        Action::MicVolume(volume) if volume <= MAX_MIC_VOLUME => {
             with_app(|app| {
                 app.cfg.mic_volume = volume;
                 app.save_config();
@@ -625,7 +627,7 @@ fn handle_action(hwnd: HWND, action: Action) {
             });
         }
         // Toggles are handled inside the panel; out-of-range values are ignored.
-        Action::Toggle(_) | Action::ClipLen(_) | Action::MicVolume(_) => {}
+        Action::Toggle(_) | Action::EditClipLen | Action::ClipLen(_) | Action::MicVolume(_) => {}
     }
 }
 

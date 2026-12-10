@@ -2,9 +2,11 @@
 //! Direct2D and DirectWrite. What goes where comes from `core::panel`; this file only
 //! draws it, tracks the mouse, and posts the chosen `Action` back to the main window.
 
+use crate::core::config::{MAX_MIC_VOLUME, fmt_clip_len};
 use crate::core::icon;
 use crate::core::panel::{
-    Action, Chevron, Element, Health, Icon, Item, Layout, PanelModel, Rect, Section, WIDTH, layout,
+    Action, Chevron, ClipLenError, Element, Health, Icon, Item, Layout, PanelModel, Rect, TextEdit,
+    UiState, VOLUME_STEP, WIDTH, layout, parse_clip_len, slider_track, slider_value,
 };
 use crate::log;
 use std::cell::{Cell, RefCell};
@@ -37,6 +39,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateRoundRectRgn, EndPaint, GetMonitorInfoW, InvalidateRect,
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PAINTSTRUCT, SetWindowRgn,
@@ -44,7 +47,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, w};
@@ -57,6 +60,8 @@ const MARGIN: f32 = 12.0;
 /// A tray click that lands this soon after the panel closed is the click that closed
 /// it, so it shouldn't reopen it.
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
+const CARET_TIMER: usize = 1;
+const CARET_BLINK_MS: u32 = 530;
 
 // ---------------------------------------------------------------------------------------
 // Palette
@@ -77,6 +82,8 @@ const BORDER: u32 = 0x2E2E3C;
 const HOVER: Rgba = hex(0x252532, 1.0);
 const PRESSED: Rgba = hex(0x2C2C3B, 1.0);
 const TRACK: Rgba = hex(0x20202B, 1.0);
+const SLIDER_RAIL: Rgba = hex(0x3A3A4B, 1.0);
+const THUMB: Rgba = hex(0x41415A, 1.0);
 const DIVIDER: Rgba = hex(0x272734, 1.0);
 const TEXT: Rgba = hex(0xEDEDF2, 1.0);
 const MUTED: Rgba = hex(0x9A9AAE, 1.0);
@@ -110,6 +117,7 @@ const GLYPH_CHEVRON_UP: &str = "\u{E70E}";
 const GLYPH_CHECK: &str = "\u{E73E}";
 const GLYPH_FOLDER: &str = "\u{E838}";
 const GLYPH_POWER: &str = "\u{E7E8}";
+const GLYPH_EDIT: &str = "\u{E70F}";
 
 // ---------------------------------------------------------------------------------------
 // State
@@ -132,8 +140,10 @@ struct Panel {
     owner: HWND,
     action_msg: u32,
     model: PanelModel,
-    expanded: Option<Section>,
+    ui: UiState,
     layout: Layout,
+    /// Blink phase of the clip length caret.
+    caret_on: bool,
     hover: Option<usize>,
     pressed: Option<usize>,
     tracking: bool,
@@ -148,6 +158,69 @@ struct Panel {
 impl Panel {
     fn scale(&self) -> f32 {
         self.dpi / 96.0
+    }
+
+    fn relayout(&mut self) {
+        self.layout = layout(&self.model, &self.ui);
+    }
+
+    /// Stop typing in the clip length box. With `strict`, invalid text stays in the box
+    /// marked as an error; otherwise it's dropped and the old value comes back. Returns
+    /// the setting change to apply, if any.
+    fn finish_edit(&mut self, strict: bool) -> Option<Action> {
+        let edit = self.ui.clip_edit.take()?;
+        let result = match parse_clip_len(&edit.text) {
+            Ok(secs) => {
+                let changed = secs != self.model.clip_secs;
+                self.model.clip_secs = secs;
+                changed.then_some(Action::ClipLen(secs))
+            }
+            Err(ClipLenError::Unreadable | ClipLenError::OutOfRange) if strict => {
+                self.ui.clip_edit = Some(TextEdit {
+                    error: true,
+                    ..edit
+                });
+                None
+            }
+            Err(_) => None,
+        };
+        if self.ui.clip_edit.is_none() {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), CARET_TIMER);
+            }
+        }
+        self.relayout();
+        result
+    }
+
+    fn start_edit(&mut self) {
+        if self.ui.clip_edit.is_none() {
+            self.ui.clip_edit = Some(TextEdit::new(&fmt_clip_len(self.model.clip_secs)));
+            self.caret_on = true;
+            unsafe {
+                SetTimer(Some(self.hwnd), CARET_TIMER, CARET_BLINK_MS, None);
+            }
+            self.relayout();
+        }
+    }
+
+    /// Index of the mic volume slider if it's enabled.
+    fn slider(&self) -> Option<usize> {
+        self.layout
+            .items
+            .iter()
+            .position(|i| matches!(i.element, Element::Slider { enabled: true, .. }))
+    }
+
+    fn post(&self, action: Action) {
+        unsafe {
+            let _ = PostMessageW(
+                Some(self.owner),
+                self.action_msg,
+                WPARAM(action.encode()),
+                LPARAM(0),
+            );
+        }
     }
 
     fn px(&self, dip: f32) -> i32 {
@@ -214,7 +287,7 @@ pub fn update(model: PanelModel) {
         };
         let panel = guard.as_mut()?;
         panel.model = model;
-        panel.layout = layout(&panel.model, panel.expanded);
+        panel.relayout();
         panel.hover = None;
         panel.pressed = None;
         Some(panel.hwnd)
@@ -265,14 +338,16 @@ fn open(owner: HWND, action_msg: u32, model: PanelModel) -> windows::core::Resul
         Edge::Bottom(work.bottom - margin)
     };
 
-    let lay = layout(&model, None);
+    let ui = UiState::default();
+    let lay = layout(&model, &ui);
     let mut panel = Panel {
         hwnd: HWND::default(),
         owner,
         action_msg,
         model,
-        expanded: None,
+        ui,
         layout: lay,
+        caret_on: false,
         hover: None,
         pressed: None,
         tracking: false,
@@ -601,16 +676,19 @@ impl Gfx {
         }
     }
 
-    fn draw(&self, layout: &Layout, hover: Option<usize>, pressed: Option<usize>) {
+    fn draw(&self, panel: &Panel) {
         unsafe {
             self.target.Clear(Some(&color(BG)));
         }
-        for (i, item) in layout.items.iter().enumerate() {
-            self.draw_item(item, hover == Some(i), pressed == Some(i));
+        let dragging = panel.ui.volume.is_some();
+        for (i, item) in panel.layout.items.iter().enumerate() {
+            let hover = panel.hover == Some(i)
+                || (dragging && matches!(item.element, Element::Slider { .. }));
+            self.draw_item(item, hover, panel.pressed == Some(i), panel.caret_on);
         }
     }
 
-    fn draw_item(&self, item: &Item, hover: bool, pressed: bool) {
+    fn draw_item(&self, item: &Item, hover: bool, pressed: bool, caret_on: bool) {
         let r = item.rect;
         let f = &self.fonts;
         match &item.element {
@@ -707,21 +785,10 @@ impl Gfx {
             Element::Divider => self.fill(r, 0.0, DIVIDER),
             Element::Label(text) => self.text(text, &f.body, r, TEXT),
             Element::Track => self.fill(r, 7.0, TRACK),
-            Element::Segment {
-                text,
-                selected,
-                enabled,
-            } => {
+            Element::Segment { text, selected } => {
                 let (font, fg) = if *selected {
-                    let bg = if *enabled {
-                        BRAND
-                    } else {
-                        with_alpha(BRAND, 0.35)
-                    };
-                    self.fill(r, 5.0, bg);
-                    (&f.segment_strong, if *enabled { WHITE } else { MUTED })
-                } else if !enabled {
-                    (&f.segment, FAINT)
+                    self.fill(r, 5.0, BRAND);
+                    (&f.segment_strong, WHITE)
                 } else {
                     if hover {
                         self.fill(r, 5.0, if pressed { PRESSED } else { HOVER });
@@ -729,6 +796,98 @@ impl Gfx {
                     (&f.segment, if hover { TEXT } else { MUTED })
                 };
                 self.text(text, font, r, fg);
+            }
+            Element::Input {
+                text,
+                editing,
+                all_selected,
+                error,
+                hint,
+            } => {
+                if *editing || *error {
+                    // A 1.5 px outline: fill the outline colour, then the box inside it.
+                    let ring = if *error { RED } else { BRAND_LIGHT };
+                    self.fill(r, 7.0, ring);
+                    let inner = Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0);
+                    self.fill(inner, 5.5, TRACK);
+                } else {
+                    self.fill(r, 7.0, if hover { HOVER } else { TRACK });
+                }
+                let text_x = r.x + 10.0;
+                let tw = self.text_width(text, &f.body);
+                if *editing && *all_selected && !text.is_empty() {
+                    let sel = Rect::new(text_x - 1.0, r.y + 5.0, tw + 2.0, r.h - 10.0);
+                    self.fill(sel, 3.0, with_alpha(BRAND, 0.6));
+                }
+                let hint_w = if *editing { r.w * 0.5 } else { 24.0 };
+                self.text(
+                    text,
+                    &f.body,
+                    Rect::new(text_x, r.y, r.w - 20.0 - hint_w, r.h),
+                    if *editing && *all_selected {
+                        WHITE
+                    } else {
+                        TEXT
+                    },
+                );
+                if *editing && !*all_selected && caret_on {
+                    self.fill(
+                        Rect::new(text_x + tw + 1.0, r.y + 6.0, 1.5, r.h - 12.0),
+                        0.0,
+                        TEXT,
+                    );
+                }
+                if *editing {
+                    self.text(
+                        hint,
+                        &f.value,
+                        Rect::new(r.right() - hint_w - 10.0, r.y, hint_w, r.h),
+                        if *error { RED } else { MUTED },
+                    );
+                } else {
+                    self.text(
+                        GLYPH_EDIT,
+                        &f.glyph_small,
+                        Rect::new(r.right() - 26.0, r.y, 20.0, r.h),
+                        MUTED,
+                    );
+                }
+            }
+            Element::Slider {
+                value,
+                max,
+                enabled,
+            } => {
+                let (x0, x1) = slider_track(r);
+                let cy = r.y + r.h / 2.0;
+                let at = |v: u32| x0 + (x1 - x0) * v as f32 / (*max).max(1) as f32;
+                let tx = at(*value);
+                let accent = if *enabled { BRAND } else { FAINT };
+                self.fill(Rect::new(x0, cy - 2.0, x1 - x0, 4.0), 2.0, SLIDER_RAIL);
+                self.fill(Rect::new(x0, cy - 2.0, tx - x0, 4.0), 2.0, accent);
+                // Mark 100 %, the mic's natural level.
+                if 100 <= *max {
+                    let x100 = at(100);
+                    self.fill(Rect::new(x100 - 0.75, cy + 6.0, 1.5, 4.0), 0.75, FAINT);
+                }
+                let outer = 9.0;
+                let inner = if *enabled && hover { 6.0 } else { 4.5 };
+                self.fill(
+                    Rect::new(tx - outer, cy - outer, outer * 2.0, outer * 2.0),
+                    outer,
+                    THUMB,
+                );
+                self.fill(
+                    Rect::new(tx - inner, cy - inner, inner * 2.0, inner * 2.0),
+                    inner,
+                    if *enabled { BRAND_LIGHT } else { FAINT },
+                );
+                self.text(
+                    &format!("{value}%"),
+                    &f.value,
+                    Rect::new(x1 + 9.0, r.y, r.right() - x1 - 9.0, r.h),
+                    if *enabled { TEXT } else { FAINT },
+                );
             }
             Element::Row {
                 label,
@@ -850,7 +1009,7 @@ fn paint(hwnd: HWND) {
         };
         unsafe {
             gfx.target.BeginDraw();
-            gfx.draw(&panel.layout, panel.hover, panel.pressed);
+            gfx.draw(panel);
             match gfx.target.EndDraw(None, None) {
                 Err(e) if e.code() == D2DERR_RECREATE_TARGET => {
                     panel.gfx = None;
@@ -875,42 +1034,118 @@ fn mouse_dip(lparam: LPARAM, scale: f32) -> (f32, f32) {
     (x / scale, y / scale)
 }
 
+fn invalidate(hwnd: HWND) {
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+/// Run `f` on the open panel. `None` if it's closed or busy (a re-entrant message).
+fn with_panel<R>(f: impl FnOnce(&mut Panel) -> R) -> Option<R> {
+    PANEL.with(|p| {
+        let mut guard = p.try_borrow_mut().ok()?;
+        guard.as_mut().map(f)
+    })
+}
+
 fn on_mouse_move(hwnd: HWND, lparam: LPARAM) {
-    let (changed, start_tracking) = PANEL.with(|p| {
-        let Ok(mut guard) = p.try_borrow_mut() else {
-            return (false, false);
-        };
-        let Some(panel) = guard.as_mut() else {
-            return (false, false);
-        };
+    let Some((changed, start_tracking)) = with_panel(|panel| {
         let (x, y) = mouse_dip(lparam, panel.scale());
+        if panel.ui.volume.is_some() {
+            if let Some(i) = panel.slider() {
+                let r = panel.layout.items[i].rect;
+                panel.ui.volume = Some(slider_value(r, x, MAX_MIC_VOLUME, VOLUME_STEP));
+                panel.relayout();
+            }
+            return (true, false);
+        }
         let hover = panel.layout.hit(x, y);
         let changed = hover != panel.hover;
         panel.hover = hover;
         let start = !panel.tracking;
         panel.tracking = true;
         (changed, start)
-    });
-    unsafe {
-        if start_tracking {
-            let mut tme = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
+    }) else {
+        return;
+    };
+    if start_tracking {
+        let mut tme = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        };
+        unsafe {
             let _ = TrackMouseEvent(&mut tme);
         }
-        if changed {
-            let _ = InvalidateRect(Some(hwnd), None, false);
-        }
+    }
+    if changed {
+        invalidate(hwnd);
     }
 }
 
+fn on_mouse_down(hwnd: HWND, lparam: LPARAM) {
+    let drag = with_panel(|panel| {
+        let (x, y) = mouse_dip(lparam, panel.scale());
+        let mut hit = panel.layout.hit(x, y);
+        let on_input =
+            hit.is_some_and(|i| matches!(panel.layout.items[i].element, Element::Input { .. }));
+        // Clicking anywhere but the box finishes typing, keeping a valid value.
+        if panel.ui.clip_edit.is_some() && !on_input {
+            if let Some(action) = panel.finish_edit(false) {
+                panel.post(action);
+            }
+            hit = panel.layout.hit(x, y);
+        }
+        if let Some(i) = hit
+            && let Element::Slider { enabled: true, .. } = panel.layout.items[i].element
+        {
+            let r = panel.layout.items[i].rect;
+            panel.ui.volume = Some(slider_value(r, x, MAX_MIC_VOLUME, VOLUME_STEP));
+            panel.relayout();
+            panel.pressed = None;
+            return true;
+        }
+        panel.pressed = hit;
+        false
+    });
+    if drag == Some(true) {
+        unsafe {
+            SetCapture(hwnd);
+        }
+    }
+    invalidate(hwnd);
+}
+
+/// Finish a slider drag and apply the value.
+fn end_drag() {
+    with_panel(|panel| {
+        let Some(volume) = panel.ui.volume.take() else {
+            return;
+        };
+        let changed = volume != panel.model.mic_volume;
+        panel.model.mic_volume = volume;
+        panel.relayout();
+        if changed {
+            panel.post(Action::MicVolume(volume));
+        }
+        invalidate(panel.hwnd);
+    });
+}
+
+fn on_mouse_up(hwnd: HWND, lparam: LPARAM) {
+    if with_panel(|panel| panel.ui.volume.is_some()) == Some(true) {
+        end_drag();
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        return;
+    }
+    on_click(hwnd, lparam);
+}
+
 fn on_click(hwnd: HWND, lparam: LPARAM) {
-    let picked = PANEL.with(|p| {
-        let mut guard = p.try_borrow_mut().ok()?;
-        let panel = guard.as_mut()?;
+    let picked = with_panel(|panel| {
         let (x, y) = mouse_dip(lparam, panel.scale());
         let hit = panel.layout.hit(x, y);
         let pressed = panel.pressed.take();
@@ -918,34 +1153,119 @@ fn on_click(hwnd: HWND, lparam: LPARAM) {
             return None;
         }
         let action = panel.layout.items[hit?].action?;
-        if let Action::Toggle(section) = action {
-            panel.expanded = if panel.expanded == Some(section) {
-                None
-            } else {
-                Some(section)
-            };
-            panel.layout = layout(&panel.model, panel.expanded);
-            panel.hover = panel.layout.hit(x, y);
+        match action {
+            Action::Toggle(section) => {
+                panel.ui.expanded = if panel.ui.expanded == Some(section) {
+                    None
+                } else {
+                    Some(section)
+                };
+                panel.relayout();
+                panel.hover = panel.layout.hit(x, y);
+            }
+            Action::EditClipLen => panel.start_edit(),
+            _ => {}
         }
-        Some((action, panel.owner, panel.action_msg))
-    });
-    unsafe {
-        let _ = InvalidateRect(Some(hwnd), None, false);
-    }
-    let Some((action, owner, msg)) = picked else {
-        return;
-    };
-    match action {
-        Action::Toggle(_) => resize(hwnd),
-        a => {
-            if a.closes_panel() {
+        Some(action)
+    })
+    .flatten();
+    invalidate(hwnd);
+    match picked {
+        Some(Action::Toggle(_)) => resize(hwnd),
+        Some(Action::EditClipLen) | None => {}
+        Some(action) => {
+            let closes = action.closes_panel();
+            with_panel(|panel| panel.post(action));
+            if closes {
                 close();
             }
-            unsafe {
-                let _ = PostMessageW(Some(owner), msg, WPARAM(a.encode()), LPARAM(0));
-            }
         }
     }
+}
+
+/// Typing in the clip length box. Returns false if the key wasn't for the box.
+fn on_char(hwnd: HWND, c: u32) -> bool {
+    let handled = with_panel(|panel| {
+        let edit = panel.ui.clip_edit.as_mut()?;
+        match c {
+            0x0D => {
+                // Enter
+                if let Some(action) = panel.finish_edit(true) {
+                    panel.post(action);
+                }
+                return Some(());
+            }
+            0x08 => edit.backspace(),
+            0x01 => edit.select_all(), // Ctrl+A
+            0x7F => {
+                // Ctrl+Backspace clears the box.
+                edit.select_all();
+                edit.backspace();
+            }
+            0x1B => {} // Esc is handled on key down.
+            c => edit.type_char(char::from_u32(c)?),
+        }
+        panel.caret_on = true;
+        panel.relayout();
+        Some(())
+    })
+    .flatten()
+    .is_some();
+    if handled {
+        invalidate(hwnd);
+    }
+    handled
+}
+
+fn on_escape() {
+    let was_editing = with_panel(|panel| {
+        if panel.ui.clip_edit.take().is_some() {
+            unsafe {
+                let _ = KillTimer(Some(panel.hwnd), CARET_TIMER);
+            }
+            panel.relayout();
+            invalidate(panel.hwnd);
+            true
+        } else {
+            false
+        }
+    });
+    if was_editing != Some(true) {
+        close();
+    }
+}
+
+fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    let mut pt = POINT {
+        x: (lparam.0 & 0xFFFF) as i16 as i32,
+        y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+    };
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut pt);
+    }
+    let notches = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32 / WHEEL_DELTA as i32;
+    if notches == 0 {
+        return;
+    }
+    with_panel(|panel| {
+        let i = panel.slider()?;
+        let scale = panel.scale();
+        if !panel.layout.items[i]
+            .rect
+            .contains(pt.x as f32 / scale, pt.y as f32 / scale)
+        {
+            return None;
+        }
+        let v = (panel.model.mic_volume as i32 + notches * VOLUME_STEP as i32)
+            .clamp(0, MAX_MIC_VOLUME as i32) as u32;
+        if v != panel.model.mic_volume {
+            panel.model.mic_volume = v;
+            panel.relayout();
+            panel.post(Action::MicVolume(v));
+            invalidate(hwnd);
+        }
+        Some(())
+    });
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -960,44 +1280,48 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            PANEL.with(|p| {
-                if let Ok(mut guard) = p.try_borrow_mut()
-                    && let Some(panel) = guard.as_mut()
-                {
-                    panel.tracking = false;
-                    panel.hover = None;
-                    panel.pressed = None;
-                }
+            with_panel(|panel| {
+                panel.tracking = false;
+                panel.hover = None;
+                panel.pressed = None;
             });
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+            invalidate(hwnd);
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            PANEL.with(|p| {
-                if let Ok(mut guard) = p.try_borrow_mut()
-                    && let Some(panel) = guard.as_mut()
-                {
-                    let (x, y) = mouse_dip(lparam, panel.scale());
-                    panel.pressed = panel.layout.hit(x, y);
-                }
-            });
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+            on_mouse_down(hwnd, lparam);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            on_click(hwnd, lparam);
+            on_mouse_up(hwnd, lparam);
             LRESULT(0)
         }
+        WM_CAPTURECHANGED => {
+            end_drag();
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            on_wheel(hwnd, wparam, lparam);
+            LRESULT(0)
+        }
+        WM_CHAR if on_char(hwnd, wparam.0 as u32) => LRESULT(0),
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-            close();
+            on_escape();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == CARET_TIMER => {
+            with_panel(|panel| panel.caret_on = !panel.caret_on);
+            invalidate(hwnd);
             LRESULT(0)
         }
         WM_ACTIVATE if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
-            // Clicking anywhere else closes the panel, like any flyout.
+            // Clicking anywhere else closes the panel, like any flyout. A valid clip
+            // length that was being typed still counts.
+            with_panel(|panel| {
+                if let Some(action) = panel.finish_edit(false) {
+                    panel.post(action);
+                }
+            });
             unsafe {
                 let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
@@ -1010,6 +1334,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), CARET_TIMER);
+            }
             PANEL.with(|p| {
                 if let Ok(mut guard) = p.try_borrow_mut()
                     && guard.as_ref().is_some_and(|panel| panel.hwnd == hwnd)

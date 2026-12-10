@@ -6,12 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub const MIN_CLIP_SECS: u32 = 30;
 pub const MAX_CLIP_SECS: u32 = 600;
-/// Clip lengths offered in the tray menu. Any value in range works in the config file.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const CLIP_PRESETS: [u32; 6] = [30, 60, 120, 180, 300, 600];
 pub const MAX_MIC_VOLUME: u32 = 200;
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const MIC_VOLUME_PRESETS: [u32; 7] = [25, 50, 75, 100, 125, 150, 200];
 
 /// "2 min" style clip length.
 pub fn fmt_clip_len(secs: u32) -> String {
@@ -276,13 +271,10 @@ mod tests {
     }
 
     #[test]
-    fn menu_presets_are_valid_values() {
-        for secs in CLIP_PRESETS {
-            assert!((MIN_CLIP_SECS..=MAX_CLIP_SECS).contains(&secs));
-        }
-        assert!(CLIP_PRESETS.contains(&Config::default().clip_secs));
-        assert!(MIC_VOLUME_PRESETS.iter().all(|v| *v <= MAX_MIC_VOLUME));
-        assert!(MIC_VOLUME_PRESETS.contains(&Config::default().mic_volume));
+    fn defaults_are_in_range() {
+        let cfg = Config::default();
+        assert!((MIN_CLIP_SECS..=MAX_CLIP_SECS).contains(&cfg.clip_secs));
+        assert!(cfg.mic_volume <= MAX_MIC_VOLUME);
     }
 
     #[test]
