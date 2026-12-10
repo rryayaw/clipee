@@ -5,6 +5,7 @@ pub mod audio;
 pub mod capture;
 pub mod devices;
 pub mod encoder;
+pub mod panel;
 pub mod popup;
 pub mod tray;
 pub mod util;
