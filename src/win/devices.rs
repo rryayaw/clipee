@@ -21,9 +21,9 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn label(&self, index: usize) -> String {
-        let primary = if self.primary { ", main" } else { "" };
+        let primary = if self.primary { " · Main" } else { "" };
         format!(
-            "Screen {} ({}\u{d7}{}{})",
+            "{} · {}\u{d7}{}{}",
             index + 1,
             self.width,
             self.height,

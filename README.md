@@ -1,4 +1,4 @@
-# Clipee
+# <img src="assets/icon.svg" width="36" height="36" alt=""> Clipee
 
 **The best moments never happen on cue. Clipee is always quietly recording your screen,
 so when something worth keeping happens, one key press saves the last few minutes.**
@@ -79,19 +79,20 @@ window. Clipee does one thing and stays out of the way.
 
 ## Using Clipee
 
-Press **Alt+F10** at any time to save the last N seconds. Everything else is in the tray
-icon's menu (right-click or left-click):
+Press **Alt+F10** or click the orange rewind icon in the tray and choose **Save clip**.
+Left-click or right-click the icon to open the panel. Click the time ruler to edit the
+clip length, then press **Enter** to apply it or **Esc** to cancel.
 
 | Setting | Options |
 |---|---|
-| Clip length | 30 s, 1, 2, 3, 5 or 10 min |
+| Clip length | 30 seconds to 10 minutes. Type `90s`, `1:30` or `2 min` |
 | Mode | Save when you press the hotkey, or save automatically every clip length |
 | Screen | Which monitor to record |
 | Microphone | Off, Windows default, or any specific mic |
-| Mic volume | 25 % – 200 % (changes only the clip, not what friends hear) |
-| Change hotkey | Press any key combination you like |
-| Save clips to | Any folder |
-| Open clips folder | Jump straight to your clips |
+| Mic volume | 0 % – 200 % (changes only the clip, not what friends hear) |
+| Shortcut | Change the clip hotkey |
+| Save to | Any folder |
+| Open clips | Jump straight to your clips |
 
 Click a "Clip saved" notification to open your clips.
 

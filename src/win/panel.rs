@@ -2,11 +2,11 @@
 //! Direct2D and DirectWrite. What goes where comes from `core::panel`; this file only
 //! draws it, tracks the mouse, and posts the chosen `Action` back to the main window.
 
-use crate::core::config::{MAX_MIC_VOLUME, fmt_clip_len};
-use crate::core::icon;
+use crate::core::config::MAX_MIC_VOLUME;
 use crate::core::panel::{
-    Action, Chevron, ClipLenError, Element, Health, Icon, Item, Layout, PanelModel, Rect, TextEdit,
-    UiState, VOLUME_STEP, WIDTH, layout, parse_clip_len, slider_track, slider_value,
+    Action, Chevron, ClipLenError, Element, Health, Icon, Item, LABEL_W, Layout, PanelModel, Rect,
+    TextEdit, UiState, VOLUME_STEP, WIDTH, layout, parse_clip_len, slider_track, slider_value,
+    timecode,
 };
 use crate::log;
 use std::cell::{Cell, RefCell};
@@ -77,25 +77,24 @@ const fn hex(rgb: u32, a: f32) -> Rgba {
     )
 }
 
-const BG: Rgba = hex(0x16161E, 1.0);
-const BORDER: u32 = 0x2E2E3C;
-const HOVER: Rgba = hex(0x252532, 1.0);
-const PRESSED: Rgba = hex(0x2C2C3B, 1.0);
-const TRACK: Rgba = hex(0x20202B, 1.0);
-const SLIDER_RAIL: Rgba = hex(0x3A3A4B, 1.0);
-const THUMB: Rgba = hex(0x41415A, 1.0);
-const DIVIDER: Rgba = hex(0x272734, 1.0);
-const TEXT: Rgba = hex(0xEDEDF2, 1.0);
-const MUTED: Rgba = hex(0x9A9AAE, 1.0);
-const FAINT: Rgba = hex(0x55556A, 1.0);
-const WHITE: Rgba = hex(0xFFFFFF, 1.0);
-const BRAND: Rgba = hex(0x4F46E5, 1.0);
-const BRAND_HOVER: Rgba = hex(0x5D55F0, 1.0);
-const BRAND_PRESSED: Rgba = hex(0x453DCC, 1.0);
-const BRAND_LIGHT: Rgba = hex(0x8F89FF, 1.0);
-const GREEN: Rgba = hex(0x34D399, 1.0);
+const BG: Rgba = hex(0x1B1C1E, 1.0);
+const BORDER: u32 = 0x38393B;
+const HOVER: Rgba = hex(0xFFFFFF, 0.06);
+const PRESSED: Rgba = hex(0xFFFFFF, 0.1);
+const TRACK: Rgba = hex(0x303134, 1.0);
+const SELECTED: Rgba = hex(0x505155, 1.0);
+const DIVIDER: Rgba = hex(0xFFFFFF, 0.10);
+const TEXT: Rgba = hex(0xFAF9F7, 1.0);
+const MUTED: Rgba = hex(0xACAFB4, 1.0);
+const FAINT: Rgba = hex(0x74767B, 1.0);
+const INK: Rgba = hex(0x171819, 1.0);
+const BRAND: Rgba = hex(0xFF6439, 1.0);
+const BRAND_HOVER: Rgba = hex(0xFF805A, 1.0);
+const BRAND_PRESSED: Rgba = hex(0xED542A, 1.0);
+const BRAND_LIGHT: Rgba = hex(0xFF724A, 1.0);
+const GREEN: Rgba = hex(0x80D8AC, 1.0);
 const AMBER: Rgba = hex(0xFBBF24, 1.0);
-const RED: Rgba = hex(0xF87171, 1.0);
+const RED: Rgba = hex(0xFF997F, 1.0);
 
 fn with_alpha(c: Rgba, a: f32) -> Rgba {
     (c.0, c.1, c.2, a)
@@ -110,14 +109,25 @@ fn health_color(h: Health) -> Rgba {
 }
 
 // Segoe Fluent Icons / Segoe MDL2 Assets code points (same in both fonts).
-const GLYPH_SAVE: &str = "\u{E74E}";
+const GLYPH_SAVE: &str = "\u{E896}";
 const GLYPH_CHEVRON_RIGHT: &str = "\u{E76C}";
 const GLYPH_CHEVRON_DOWN: &str = "\u{E70D}";
 const GLYPH_CHEVRON_UP: &str = "\u{E70E}";
 const GLYPH_CHECK: &str = "\u{E73E}";
-const GLYPH_FOLDER: &str = "\u{E838}";
-const GLYPH_POWER: &str = "\u{E7E8}";
 const GLYPH_EDIT: &str = "\u{E70F}";
+
+fn glyph(icon: Icon) -> &'static str {
+    match icon {
+        Icon::Mode => "\u{E9E9}",
+        Icon::Screen => "\u{E7F4}",
+        Icon::Microphone => "\u{E720}",
+        Icon::Volume => "\u{E767}",
+        Icon::Keyboard => "\u{E92E}",
+        Icon::Folder => "\u{E8B7}",
+        Icon::OpenFolder => "\u{ED25}",
+        Icon::Power => "\u{E7E8}",
+    }
+}
 
 // ---------------------------------------------------------------------------------------
 // State
@@ -148,6 +158,7 @@ struct Panel {
     pressed: Option<usize>,
     tracking: bool,
     dpi: f32,
+    available_height: f32,
     x: i32,
     edge: Edge,
     /// Windows 10 has no DWM rounded corners, so the window is clipped to a region.
@@ -162,6 +173,7 @@ impl Panel {
 
     fn relayout(&mut self) {
         self.layout = layout(&self.model, &self.ui);
+        self.layout.fit_device_list(self.available_height);
     }
 
     /// Stop typing in the clip length box. With `strict`, invalid text stays in the box
@@ -195,7 +207,7 @@ impl Panel {
 
     fn start_edit(&mut self) {
         if self.ui.clip_edit.is_none() {
-            self.ui.clip_edit = Some(TextEdit::new(&fmt_clip_len(self.model.clip_secs)));
+            self.ui.clip_edit = Some(TextEdit::new(&timecode(self.model.clip_secs)));
             self.caret_on = true;
             unsafe {
                 SetTimer(Some(self.hwnd), CARET_TIMER, CARET_BLINK_MS, None);
@@ -352,6 +364,7 @@ fn open(owner: HWND, action_msg: u32, model: PanelModel) -> windows::core::Resul
         pressed: None,
         tracking: false,
         dpi,
+        available_height: (work.bottom - work.top - 2 * margin) as f32 / scale,
         x,
         edge,
         use_region: false,
@@ -462,7 +475,7 @@ fn resize(hwnd: HWND) {
 // Drawing
 
 struct Fonts {
-    title: IDWriteTextFormat,
+    clock: IDWriteTextFormat,
     body: IDWriteTextFormat,
     body_strong: IDWriteTextFormat,
     value: IDWriteTextFormat,
@@ -481,7 +494,7 @@ struct Gfx {
     brush: ID2D1SolidColorBrush,
     dwrite: IDWriteFactory,
     fonts: Fonts,
-    logo: Option<ID2D1Bitmap>,
+    logo: ID2D1Bitmap,
 }
 
 fn has_family(collection: &IDWriteFontCollection, name: PCWSTR) -> bool {
@@ -580,7 +593,7 @@ impl Gfx {
                 DWRITE_TEXT_ALIGNMENT_TRAILING,
             );
             let fonts = Fonts {
-                title: tf(15.0, sb, lead, false)?,
+                clock: tf(29.0, sb, lead, false)?,
                 body: tf(13.0, n, lead, false)?,
                 body_strong: tf(14.0, sb, lead, false)?,
                 value: tf(12.5, n, trail, false)?,
@@ -593,34 +606,24 @@ impl Gfx {
                 glyph_small: text_format(&dwrite, icon_family, 10.0, n, center, false)?,
             };
 
-            let size = (32.0 * dpi / 96.0).round() as u32;
-            let pixels: Vec<u32> = icon::render(size)
-                .into_iter()
-                .map(|p| {
-                    // Straight ARGB to premultiplied BGRA (same memory order as u32 LE).
-                    let a = p >> 24;
-                    let pre = |shift: u32| (((p >> shift) & 0xFF) * a + 127) / 255;
-                    (a << 24) | (pre(16) << 16) | (pre(8) << 8) | pre(0)
-                })
-                .collect();
-            let logo = target
-                .CreateBitmap(
-                    D2D_SIZE_U {
-                        width: size,
-                        height: size,
+            let pixels: &[u8; 276 * 72 * 4] =
+                include_bytes!(concat!(env!("OUT_DIR"), "/header.bgra"));
+            let logo = target.CreateBitmap(
+                D2D_SIZE_U {
+                    width: 276,
+                    height: 72,
+                },
+                Some(pixels.as_ptr() as *const _),
+                276 * 4,
+                &D2D1_BITMAP_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                     },
-                    Some(pixels.as_ptr() as *const _),
-                    size * 4,
-                    &D2D1_BITMAP_PROPERTIES {
-                        pixelFormat: D2D1_PIXEL_FORMAT {
-                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                        },
-                        dpiX: dpi,
-                        dpiY: dpi,
-                    },
-                )
-                .ok();
+                    dpiX: dpi,
+                    dpiY: dpi,
+                },
+            )?;
 
             Ok(Gfx {
                 _factory: factory,
@@ -688,52 +691,112 @@ impl Gfx {
         }
     }
 
+    fn draw_logo(&self, rect: Rect) {
+        unsafe {
+            self.target.DrawBitmap(
+                &self.logo,
+                Some(&d2d(rect)),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+    }
+
+    fn draw_label(&self, rect: Rect, icon: Icon, label: &str) {
+        self.text(
+            glyph(icon),
+            &self.fonts.glyph,
+            Rect::new(rect.x, rect.y, 16.0, rect.h),
+            MUTED,
+        );
+        self.text(
+            label,
+            &self.fonts.body,
+            Rect::new(rect.x + 25.0, rect.y, LABEL_W - 29.0, rect.h),
+            TEXT,
+        );
+    }
+
+    fn draw_ruler(&self, rect: Rect, active: bool) {
+        let right = rect.right() - 4.0;
+        let center = rect.y + rect.h / 2.0 + 3.0;
+        let accent = if active { BRAND_LIGHT } else { FAINT };
+        for tick in 0..=40 {
+            let height = if tick == 40 {
+                36.0
+            } else if tick % 5 == 0 {
+                26.0
+            } else {
+                13.0
+            };
+            let left = right - (40 - tick) as f32 * 4.25;
+            let shade = with_alpha(accent, 0.14 + tick as f32 * 0.0215);
+            self.fill(
+                Rect::new(left - 0.75, center - height / 2.0, 1.5, height),
+                0.0,
+                shade,
+            );
+        }
+        for step in 0..4 {
+            let half = 4.0 - step as f32;
+            self.fill(
+                Rect::new(right - half, center - 19.0 + step as f32, half * 2.0, 1.0),
+                0.0,
+                accent,
+            );
+        }
+    }
+
+    fn draw_keys(&self, rect: Rect, hint: &str, color: Rgba) {
+        let mut right = rect.right() - 12.0;
+        let keys = hint.split('+').map(str::trim);
+        let font = &self.fonts.small_strong;
+        let available = rect.w - 128.0;
+        let width = keys
+            .clone()
+            .map(|key| self.text_width(key, font) + 14.0)
+            .sum::<f32>();
+        if width > available {
+            self.text(
+                hint,
+                &self.fonts.value,
+                Rect::new(right - available, rect.y, available, rect.h),
+                color,
+            );
+            return;
+        }
+        for key in keys.rev() {
+            let width = self.text_width(key, font).ceil() + 10.0;
+            let chip = Rect::new(right - width, rect.y + 12.0, width, 21.0);
+            self.fill(chip, 4.0, with_alpha(INK, 0.13));
+            self.text(
+                key,
+                font,
+                Rect::new(chip.x + 5.0, chip.y, width - 8.0, chip.h),
+                color,
+            );
+            right = chip.x - 3.0;
+        }
+    }
+
     fn draw_item(&self, item: &Item, hover: bool, pressed: bool, caret_on: bool) {
         let r = item.rect;
         let f = &self.fonts;
         match &item.element {
-            Element::Header { subtitle, health } => {
-                if let Some(logo) = &self.logo {
-                    let dest = Rect::new(r.x + 4.0, r.y + 6.0, 32.0, 32.0);
-                    unsafe {
-                        self.target.DrawBitmap(
-                            logo,
-                            Some(&d2d(dest)),
-                            1.0,
-                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                            None,
-                        );
-                    }
-                }
-                let text_x = r.x + 46.0;
+            Element::Header { status, health } => {
+                self.draw_logo(Rect::new(r.x - 1.0, r.y + 15.0, 87.4, 22.8));
+                let width = self.text_width(status, &f.value).ceil().min(r.w - 112.0);
+                self.fill(
+                    Rect::new(r.right() - width - 14.0, r.y + 23.5, 7.0, 7.0),
+                    3.5,
+                    health_color(*health),
+                );
                 self.text(
-                    "Clipee",
-                    &f.title,
-                    Rect::new(text_x, r.y + 3.0, 120.0, 20.0),
+                    status,
+                    &f.value,
+                    Rect::new(r.right() - width - 1.0, r.y, width + 1.0, r.h),
                     TEXT,
-                );
-                self.text(
-                    subtitle,
-                    &f.small,
-                    Rect::new(text_x, r.y + 23.0, r.w - 46.0 - 110.0, 17.0),
-                    MUTED,
-                );
-
-                let label = match health {
-                    Health::Recording | Health::Degraded => "Recording",
-                    Health::Stopped => "Not recording",
-                };
-                let c = health_color(*health);
-                let tw = self.text_width(label, &f.small_strong);
-                let pill_w = 10.0 + 7.0 + 6.0 + tw + 10.0;
-                let pill = Rect::new(r.right() - pill_w - 2.0, r.y + 10.0, pill_w, 24.0);
-                self.fill(pill, 12.0, with_alpha(c, 0.14));
-                self.fill(Rect::new(pill.x + 10.0, pill.y + 8.5, 7.0, 7.0), 3.5, c);
-                self.text(
-                    label,
-                    &f.small_strong,
-                    Rect::new(pill.x + 23.0, pill.y, tw + 4.0, pill.h),
-                    c,
                 );
             }
             Element::Notice { text, health } => {
@@ -748,47 +811,41 @@ impl Gfx {
                 );
             }
             Element::SaveButton { label, hint } => {
-                let bg = if pressed {
+                let enabled = item.action.is_some();
+                let bg = if !enabled {
+                    TRACK
+                } else if pressed {
                     BRAND_PRESSED
                 } else if hover {
                     BRAND_HOVER
                 } else {
                     BRAND
                 };
-                self.fill(r, 10.0, bg);
+                let fg = if enabled { INK } else { MUTED };
+                self.fill(r, 8.0, bg);
                 self.text(
                     GLYPH_SAVE,
                     &f.glyph,
-                    Rect::new(r.x + 10.0, r.y, 24.0, r.h),
-                    WHITE,
+                    Rect::new(r.x + 10.0, r.y, 22.0, r.h),
+                    fg,
                 );
-                let mut label_w = r.w - 46.0;
-                if let Some(hint) = hint {
-                    let tw = self.text_width(hint, &f.small_strong);
-                    let chip = Rect::new(r.right() - tw - 16.0 - 10.0, r.y + 11.0, tw + 16.0, 22.0);
-                    self.fill(chip, 6.0, with_alpha(WHITE, 0.18));
-                    self.text(
-                        hint,
-                        &f.small_strong,
-                        Rect::new(chip.x + 8.0, chip.y, tw + 2.0, chip.h),
-                        WHITE,
-                    );
-                    label_w = chip.x - (r.x + 40.0) - 8.0;
-                }
                 self.text(
                     label,
                     &f.body_strong,
-                    Rect::new(r.x + 40.0, r.y, label_w, r.h),
-                    WHITE,
+                    Rect::new(r.x + 39.0, r.y, 75.0, r.h),
+                    fg,
                 );
+                if let Some(hint) = hint {
+                    self.draw_keys(r, hint, fg);
+                }
             }
             Element::Divider => self.fill(r, 0.0, DIVIDER),
-            Element::Label(text) => self.text(text, &f.body, r, TEXT),
+            Element::Label { icon, text } => self.draw_label(r, *icon, text),
             Element::Track => self.fill(r, 7.0, TRACK),
             Element::Segment { text, selected } => {
                 let (font, fg) = if *selected {
-                    self.fill(r, 5.0, BRAND);
-                    (&f.segment_strong, WHITE)
+                    self.fill(r, 5.0, SELECTED);
+                    (&f.segment_strong, TEXT)
                 } else {
                     if hover {
                         self.fill(r, 5.0, if pressed { PRESSED } else { HOVER });
@@ -799,59 +856,67 @@ impl Gfx {
             }
             Element::Input {
                 text,
+                stopped,
                 editing,
                 all_selected,
                 error,
                 hint,
             } => {
-                if *editing || *error {
-                    // A 1.5 px outline: fill the outline colour, then the box inside it.
-                    let ring = if *error { RED } else { BRAND_LIGHT };
-                    self.fill(r, 7.0, ring);
-                    let inner = Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0);
-                    self.fill(inner, 5.5, TRACK);
-                } else {
-                    self.fill(r, 7.0, if hover { HOVER } else { TRACK });
+                self.text(
+                    "Clip length",
+                    &f.small,
+                    Rect::new(r.x, r.y + 10.0, r.w, 17.0),
+                    MUTED,
+                );
+                if !editing {
+                    let width = self.text_width(text, &f.clock);
+                    self.text(text, &f.clock, Rect::new(r.x, r.y + 24.0, 90.0, 40.0), TEXT);
+                    self.text(
+                        GLYPH_EDIT,
+                        &f.glyph_small,
+                        Rect::new(r.x + width + 6.0, r.y + 28.0, 16.0, 36.0),
+                        if hover { BRAND_LIGHT } else { MUTED },
+                    );
+                    self.draw_ruler(r, !stopped);
+                    return;
                 }
-                let text_x = r.x + 10.0;
-                let tw = self.text_width(text, &f.body);
-                if *editing && *all_selected && !text.is_empty() {
-                    let sel = Rect::new(text_x - 1.0, r.y + 5.0, tw + 2.0, r.h - 10.0);
-                    self.fill(sel, 3.0, with_alpha(BRAND, 0.6));
+                let field = Rect::new(r.x, r.y + 30.0, r.w, 34.0);
+                let ring = if *error { RED } else { BRAND_LIGHT };
+                self.fill(field, 7.0, ring);
+                self.fill(
+                    Rect::new(field.x + 1.5, field.y + 1.5, field.w - 3.0, field.h - 3.0),
+                    5.5,
+                    TRACK,
+                );
+                let text_x = field.x + 10.0;
+                let width = field.w - 115.0;
+                let tw = self.text_width(text, &f.body).min(width);
+                if *all_selected && !text.is_empty() {
+                    self.fill(
+                        Rect::new(text_x - 1.0, field.y + 6.0, tw + 2.0, 22.0),
+                        3.0,
+                        with_alpha(BRAND, 0.36),
+                    );
                 }
-                let hint_w = if *editing { r.w * 0.5 } else { 24.0 };
                 self.text(
                     text,
                     &f.body,
-                    Rect::new(text_x, r.y, r.w - 20.0 - hint_w, r.h),
-                    if *editing && *all_selected {
-                        WHITE
-                    } else {
-                        TEXT
-                    },
+                    Rect::new(text_x, field.y, width, field.h),
+                    TEXT,
                 );
-                if *editing && !*all_selected && caret_on {
+                if !*all_selected && caret_on {
                     self.fill(
-                        Rect::new(text_x + tw + 1.0, r.y + 6.0, 1.5, r.h - 12.0),
+                        Rect::new(text_x + tw + 1.0, field.y + 7.0, 1.5, 20.0),
                         0.0,
                         TEXT,
                     );
                 }
-                if *editing {
-                    self.text(
-                        hint,
-                        &f.value,
-                        Rect::new(r.right() - hint_w - 10.0, r.y, hint_w, r.h),
-                        if *error { RED } else { MUTED },
-                    );
-                } else {
-                    self.text(
-                        GLYPH_EDIT,
-                        &f.glyph_small,
-                        Rect::new(r.right() - 26.0, r.y, 20.0, r.h),
-                        MUTED,
-                    );
-                }
+                self.text(
+                    hint,
+                    &f.value,
+                    Rect::new(field.right() - 98.0, field.y, 88.0, field.h),
+                    if *error { RED } else { MUTED },
+                );
             }
             Element::Slider {
                 value,
@@ -862,57 +927,52 @@ impl Gfx {
                 let cy = r.y + r.h / 2.0;
                 let at = |v: u32| x0 + (x1 - x0) * v as f32 / (*max).max(1) as f32;
                 let tx = at(*value);
-                let accent = if *enabled { BRAND } else { FAINT };
-                self.fill(Rect::new(x0, cy - 2.0, x1 - x0, 4.0), 2.0, SLIDER_RAIL);
+                let accent = if *enabled { BRAND_LIGHT } else { FAINT };
+                self.fill(Rect::new(x0, cy - 2.0, x1 - x0, 4.0), 2.0, TRACK);
                 self.fill(Rect::new(x0, cy - 2.0, tx - x0, 4.0), 2.0, accent);
-                // Mark 100 %, the mic's natural level.
-                if 100 <= *max {
-                    let x100 = at(100);
-                    self.fill(Rect::new(x100 - 0.75, cy + 6.0, 1.5, 4.0), 0.75, FAINT);
-                }
-                let outer = 9.0;
-                let inner = if *enabled && hover { 6.0 } else { 4.5 };
+                let radius = if *enabled && hover { 7.0 } else { 6.0 };
+                self.fill(Rect::new(tx - 8.0, cy - 8.0, 16.0, 16.0), 8.0, BG);
                 self.fill(
-                    Rect::new(tx - outer, cy - outer, outer * 2.0, outer * 2.0),
-                    outer,
-                    THUMB,
-                );
-                self.fill(
-                    Rect::new(tx - inner, cy - inner, inner * 2.0, inner * 2.0),
-                    inner,
-                    if *enabled { BRAND_LIGHT } else { FAINT },
+                    Rect::new(tx - radius, cy - radius, radius * 2.0, radius * 2.0),
+                    radius,
+                    accent,
                 );
                 self.text(
                     &format!("{value}%"),
                     &f.value,
                     Rect::new(x1 + 9.0, r.y, r.right() - x1 - 9.0, r.h),
-                    if *enabled { TEXT } else { FAINT },
+                    if *enabled { MUTED } else { FAINT },
                 );
             }
             Element::Row {
+                icon,
                 label,
                 value,
                 chevron,
             } => {
                 if hover {
-                    self.fill(r, 8.0, if pressed { PRESSED } else { HOVER });
+                    self.fill(
+                        Rect::new(r.x - 7.0, r.y, r.w + 14.0, r.h),
+                        8.0,
+                        if pressed { PRESSED } else { HOVER },
+                    );
                 }
-                self.text(label, &f.body, Rect::new(r.x + 4.0, r.y, 96.0, r.h), TEXT);
+                self.draw_label(r, *icon, label);
                 self.text(
                     value,
                     &f.value,
-                    Rect::new(r.x + 100.0, r.y, r.w - 100.0 - 28.0, r.h),
+                    Rect::new(r.x + LABEL_W, r.y, r.w - LABEL_W - 21.0, r.h),
                     MUTED,
                 );
-                let glyph = match chevron {
+                let arrow = match chevron {
                     Chevron::Right => GLYPH_CHEVRON_RIGHT,
                     Chevron::Down => GLYPH_CHEVRON_DOWN,
                     Chevron::Up => GLYPH_CHEVRON_UP,
                 };
                 self.text(
-                    glyph,
+                    arrow,
                     &f.glyph_small,
-                    Rect::new(r.right() - 26.0, r.y, 20.0, r.h),
+                    Rect::new(r.right() - 14.0, r.y, 14.0, r.h),
                     MUTED,
                 );
             }
@@ -948,20 +1008,25 @@ impl Gfx {
                 }
                 let fg = if hover && *danger {
                     RED
-                } else if hover {
-                    TEXT
-                } else {
+                } else if *danger {
                     MUTED
+                } else {
+                    TEXT
                 };
-                let glyph = match icon {
-                    Icon::Folder => GLYPH_FOLDER,
-                    Icon::Power => GLYPH_POWER,
+                let font = if *danger { &f.small } else { &f.small_strong };
+                let width = self.text_width(text, font).ceil();
+                let left = if *danger {
+                    r.right() - width - 24.0
+                } else {
+                    r.x
                 };
-                let tw = self.text_width(text, &f.body);
-                let total = 16.0 + 8.0 + tw;
-                let x = r.x + (r.w - total) / 2.0;
-                self.text(glyph, &f.glyph, Rect::new(x - 2.0, r.y, 20.0, r.h), fg);
-                self.text(text, &f.body, Rect::new(x + 24.0, r.y, tw + 2.0, r.h), fg);
+                self.text(glyph(*icon), &f.glyph, Rect::new(left, r.y, 16.0, r.h), fg);
+                self.text(
+                    text,
+                    font,
+                    Rect::new(left + 24.0, r.y, width + 2.0, r.h),
+                    fg,
+                );
             }
         }
     }

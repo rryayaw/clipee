@@ -7,17 +7,18 @@
 use crate::core::config::{MAX_CLIP_SECS, MAX_MIC_VOLUME, MIN_CLIP_SECS, Mode, fmt_clip_len};
 
 pub const WIDTH: f32 = 320.0;
-const PAD: f32 = 12.0;
-const HEADER_H: f32 = 44.0;
-const SAVE_H: f32 = 44.0;
+const PAD: f32 = 16.0;
+const HEADER_H: f32 = 54.0;
+const LENGTH_H: f32 = 74.0;
+const SAVE_H: f32 = 45.0;
 const ROW_H: f32 = 36.0;
 const OPTION_H: f32 = 32.0;
-const FOOTER_H: f32 = 36.0;
-const LABEL_W: f32 = 96.0;
+const FOOTER_H: f32 = 48.0;
+pub const LABEL_W: f32 = 116.0;
 /// Longest device list shown; more would push the panel off small screens.
 const MAX_OPTIONS: usize = 10;
 /// Room on the right of a slider for its "100%" readout.
-const SLIDER_READOUT_W: f32 = 48.0;
+const SLIDER_READOUT_W: f32 = 40.0;
 /// Inset at each end of a slider track so the thumb stays inside the row.
 const SLIDER_INSET: f32 = 9.0;
 pub const VOLUME_STEP: u32 = 5;
@@ -180,14 +181,20 @@ pub enum Chevron {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    Mode,
+    Screen,
+    Microphone,
+    Volume,
+    Keyboard,
     Folder,
+    OpenFolder,
     Power,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Element {
     Header {
-        subtitle: String,
+        status: String,
         health: Health,
     },
     Notice {
@@ -199,7 +206,10 @@ pub enum Element {
         hint: Option<String>,
     },
     Divider,
-    Label(String),
+    Label {
+        icon: Icon,
+        text: String,
+    },
     /// Background of a segmented control; its `Segment`s follow it.
     Track,
     Segment {
@@ -209,6 +219,7 @@ pub enum Element {
     /// A text box. `hint` shows on the right while editing.
     Input {
         text: String,
+        stopped: bool,
         editing: bool,
         all_selected: bool,
         error: bool,
@@ -221,6 +232,7 @@ pub enum Element {
         enabled: bool,
     },
     Row {
+        icon: Icon,
         label: String,
         value: String,
         chevron: Chevron,
@@ -250,6 +262,41 @@ pub struct Layout {
 }
 
 impl Layout {
+    pub fn fit_device_list(&mut self, available: f32) {
+        if self.height <= available
+            || !self
+                .items
+                .iter()
+                .any(|item| matches!(item.element, Element::Choice { .. }))
+        {
+            return;
+        }
+        self.items.retain(|item| {
+            matches!(
+                item.element,
+                Element::Header { .. }
+                    | Element::Row {
+                        chevron: Chevron::Up,
+                        ..
+                    }
+                    | Element::Choice { .. }
+            )
+        });
+        let count = self.items.len() - 2;
+        let choice_height = ((available - HEADER_H - ROW_H - 8.0) / count as f32)
+            .floor()
+            .clamp(1.0, OPTION_H);
+        let mut top = 0.0;
+        for item in &mut self.items {
+            item.rect.y = top;
+            if matches!(item.element, Element::Choice { .. }) {
+                item.rect.h = choice_height;
+            }
+            top = item.rect.bottom();
+        }
+        self.height = top + 8.0;
+    }
+
     /// Index of the clickable item under a point.
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
         self.items.iter().position(|item| {
@@ -445,11 +492,13 @@ impl Builder {
         });
     }
 
-    /// A label on the left and a segmented control filling the rest of the row.
-    fn label(&mut self, label: &str) {
+    fn label(&mut self, icon: Icon, label: &str) {
         self.push(
-            Rect::new(PAD + 4.0, self.y, LABEL_W - 4.0, ROW_H),
-            Element::Label(label.into()),
+            Rect::new(PAD, self.y, LABEL_W, ROW_H),
+            Element::Label {
+                icon,
+                text: label.into(),
+            },
             None,
         );
     }
@@ -458,18 +507,18 @@ impl Builder {
     fn control_rect(&self) -> Rect {
         Rect::new(
             PAD + LABEL_W,
-            self.y + 4.0,
+            self.y + 3.0,
             WIDTH - 2.0 * PAD - LABEL_W,
-            ROW_H - 8.0,
+            ROW_H - 6.0,
         )
     }
 
     /// A label on the left and a segmented control filling the rest of the row.
-    fn segmented(&mut self, label: &str, options: Vec<(String, bool, Action)>) {
-        self.label(label);
+    fn segmented(&mut self, options: Vec<(String, bool, Action)>) {
+        self.label(Icon::Mode, "Mode");
         let track = self.control_rect();
         self.push(track, Element::Track, None);
-        let inner = 2.0;
+        let inner = 3.0;
         let seg_w = (track.w - 2.0 * inner) / options.len() as f32;
         for (i, (text, selected, action)) in options.into_iter().enumerate() {
             self.push(
@@ -486,10 +535,11 @@ impl Builder {
         self.y += ROW_H;
     }
 
-    fn row(&mut self, label: &str, value: String, chevron: Chevron, action: Action) {
+    fn row(&mut self, icon: Icon, label: &str, value: String, chevron: Chevron, action: Action) {
         self.push(
             Rect::new(PAD, self.y, WIDTH - 2.0 * PAD, ROW_H),
             Element::Row {
+                icon,
                 label: label.into(),
                 value,
                 chevron,
@@ -510,35 +560,46 @@ impl Builder {
 
     fn divider(&mut self) {
         self.push(
-            Rect::new(PAD + 4.0, self.y, WIDTH - 2.0 * PAD - 8.0, 1.0),
+            Rect::new(PAD, self.y, WIDTH - 2.0 * PAD, 1.0),
             Element::Divider,
             None,
         );
+        self.y += 1.0;
     }
+
+    fn group_break(&mut self) {
+        self.y += 6.0;
+        self.divider();
+        self.y += 6.0;
+    }
+}
+
+pub fn timecode(seconds: u32) -> String {
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
     let expanded = ui.expanded;
     let mut b = Builder {
         items: Vec::new(),
-        y: PAD,
+        y: 0.0,
     };
     let full = WIDTH - 2.0 * PAD;
-    let len = fmt_clip_len(m.clip_secs);
-
-    let subtitle = match m.mode {
-        Mode::Hotkey => format!("Keeping the last {len}"),
-        Mode::Continuous => format!("Saving every {len}"),
+    let status = match (m.health, m.mode) {
+        (Health::Stopped, _) => "Not recording".into(),
+        (_, Mode::Continuous) => format!("Saving every {}", fmt_clip_len(m.clip_secs)),
+        (_, Mode::Hotkey) => "Recording".into(),
     };
     b.push(
         Rect::new(PAD, b.y, full, HEADER_H),
         Element::Header {
-            subtitle,
+            status,
             health: m.health,
         },
         None,
     );
     b.y += HEADER_H;
+    b.divider();
 
     if let (Some(text), false) = (&m.detail, m.health == Health::Recording) {
         b.y += 6.0;
@@ -553,53 +614,52 @@ pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
         b.y += 48.0;
     }
 
-    b.y += 10.0;
-    b.push(
-        Rect::new(PAD, b.y, full, SAVE_H),
-        Element::SaveButton {
-            label: format!("Save last {len}"),
-            hint: (m.mode == Mode::Hotkey).then(|| m.hotkey.clone()),
-        },
-        Some(Action::Save),
-    );
-    b.y += SAVE_H + 10.0;
-    b.divider();
-    b.y += 7.0;
-
-    b.label("Clip length");
     let input = match &ui.clip_edit {
         Some(edit) => Element::Input {
             text: edit.text.clone(),
+            stopped: m.health == Health::Stopped,
             editing: true,
             all_selected: edit.all_selected,
             error: edit.error,
             hint: "30 s \u{2013} 10 min".into(),
         },
         None => Element::Input {
-            text: len.clone(),
+            text: timecode(m.clip_secs),
+            stopped: m.health == Health::Stopped,
             editing: false,
             all_selected: false,
             error: false,
             hint: String::new(),
         },
     };
-    b.push(b.control_rect(), input, Some(Action::EditClipLen));
-    b.y += ROW_H;
-    b.segmented(
-        "Mode",
-        vec![
-            (
-                "Hotkey".into(),
-                m.mode == Mode::Hotkey,
-                Action::Mode(Mode::Hotkey),
-            ),
-            (
-                "Auto-save".into(),
-                m.mode == Mode::Continuous,
-                Action::Mode(Mode::Continuous),
-            ),
-        ],
+    b.push(
+        Rect::new(PAD, b.y, full, LENGTH_H),
+        input,
+        Some(Action::EditClipLen),
     );
+    b.y += LENGTH_H;
+    b.push(
+        Rect::new(PAD, b.y, full, SAVE_H),
+        Element::SaveButton {
+            label: "Save clip".into(),
+            hint: (m.mode == Mode::Hotkey).then(|| m.hotkey.clone()),
+        },
+        (m.health != Health::Stopped).then_some(Action::Save),
+    );
+    b.y += SAVE_H + 9.0;
+    b.segmented(vec![
+        (
+            "Hotkey".into(),
+            m.mode == Mode::Hotkey,
+            Action::Mode(Mode::Hotkey),
+        ),
+        (
+            "Auto-save".into(),
+            m.mode == Mode::Continuous,
+            Action::Mode(Mode::Continuous),
+        ),
+    ]);
+    b.group_break();
 
     let open = |s| expanded == Some(s);
     let chevron = |s| if open(s) { Chevron::Up } else { Chevron::Down };
@@ -610,6 +670,7 @@ pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
         .cloned()
         .unwrap_or_else(|| "None found".into());
     b.row(
+        Icon::Screen,
         "Screen",
         screen,
         chevron(Section::Screen),
@@ -624,6 +685,7 @@ pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
     }
 
     b.row(
+        Icon::Microphone,
         "Microphone",
         mic_value(m),
         chevron(Section::Mic),
@@ -639,7 +701,10 @@ pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
         for (i, name) in m.mics.iter().take(MAX_OPTIONS).enumerate() {
             b.choice(name.clone(), m.mic == Mic::Device(i), Action::MicDevice(i));
         }
-        b.label("Mic volume");
+        b.y += 4.0;
+    }
+    if m.mic != Mic::Off || open(Section::Mic) {
+        b.label(Icon::Volume, "Mic volume");
         let volume = ui.volume.unwrap_or(m.mic_volume).min(MAX_MIC_VOLUME);
         b.push(
             b.control_rect(),
@@ -650,17 +715,20 @@ pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
             },
             Some(Action::MicVolume(volume)),
         );
-        b.y += ROW_H + 4.0;
+        b.y += ROW_H;
     }
 
+    b.group_break();
     b.row(
-        "Hotkey",
-        m.hotkey.clone(),
+        Icon::Keyboard,
+        "Shortcut",
+        m.hotkey.replace('+', " + "),
         Chevron::Right,
         Action::ChangeHotkey,
     );
     b.row(
-        "Save clips to",
+        Icon::Folder,
+        "Save to",
         folder_label(&m.save_dir),
         Chevron::Right,
         Action::ChangeFolder,
@@ -668,13 +736,12 @@ pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
 
     b.y += 6.0;
     b.divider();
-    b.y += 7.0;
     let half = (full - 8.0) / 2.0;
     b.push(
         Rect::new(PAD, b.y, half, FOOTER_H),
         Element::FooterButton {
             text: "Open clips".into(),
-            icon: Icon::Folder,
+            icon: Icon::OpenFolder,
             danger: false,
         },
         Some(Action::OpenFolder),
@@ -688,7 +755,7 @@ pub fn layout(m: &PanelModel, ui: &UiState) -> Layout {
         },
         Some(Action::Quit),
     );
-    b.y += FOOTER_H + PAD;
+    b.y += FOOTER_H;
 
     Layout {
         height: b.y,
@@ -707,7 +774,7 @@ mod tests {
             clip_secs: 120,
             mode: Mode::Hotkey,
             hotkey: "Alt+F10".into(),
-            monitors: vec!["Screen 1 (1920×1080, main)".into(), "Screen 2".into()],
+            monitors: vec!["1 · 1920×1080 · Main".into(), "2 · 2560×1440".into()],
             monitor: 0,
             mic: Mic::Default,
             mics: vec!["Headset".into(), "USB mic".into()],
@@ -769,11 +836,13 @@ mod tests {
     fn panel_width_is_fixed_regardless_of_long_text() {
         let mut m = model();
         m.save_dir = format!(r"C:\{}\Clipee", "very long folder name ".repeat(20));
+        let normal = layout(&m, &UiState::default());
+        assert!(normal.height <= 480.0);
         m.health = Health::Stopped;
         m.detail = Some("x".repeat(500));
         let l = layout(&m, &UiState::default());
         assert!(l.items.iter().all(|i| i.rect.right() <= WIDTH));
-        assert!(l.height < 480.0, "height {}", l.height);
+        assert!(l.height <= normal.height + 54.0, "height {}", l.height);
     }
 
     #[test]
@@ -789,7 +858,7 @@ mod tests {
         let label = l
             .items
             .iter()
-            .find(|i| matches!(i.element, Element::Label(_)))
+            .find(|i| matches!(i.element, Element::Label { .. }))
             .unwrap();
         assert_eq!(l.hit(label.rect.x + 2.0, label.rect.y + 2.0), None);
         assert_eq!(l.hit(-1.0, -1.0), None);
@@ -811,8 +880,63 @@ mod tests {
             .collect();
         assert_eq!(selected, ["Hotkey"]);
         assert!(
-            matches!(input(&l), Element::Input { text, editing: false, .. } if text == "2 min")
+            matches!(input(&l), Element::Input { text, editing: false, .. } if text == "02:00")
         );
+    }
+
+    #[test]
+    fn clock_and_volume_are_accessible_without_expanding() {
+        let mut model = model();
+        for seconds in [30, 59, 60, 90, 599, 600] {
+            model.clip_secs = seconds;
+            let panel = layout(&model, &UiState::default());
+            let Element::Input { text, .. } = input(&panel) else {
+                unreachable!()
+            };
+            assert_eq!(text.len(), 5);
+            assert_eq!(parse_clip_len(&text), Ok(seconds));
+            for action in [Action::EditClipLen, Action::MicVolume(100)] {
+                let target = panel
+                    .items
+                    .iter()
+                    .find(|item| item.action == Some(action))
+                    .unwrap()
+                    .rect;
+                let index = panel.hit(target.right() - 5.0, target.y + 10.0).unwrap();
+                assert_eq!(panel.items[index].action, Some(action));
+            }
+        }
+    }
+
+    #[test]
+    fn short_screens_keep_device_choices_and_collapse_target_visible() {
+        let mut model = model();
+        model.mics = vec!["USB mic".into(); MAX_OPTIONS];
+        let mut panel = layout(&model, &open(Section::Mic));
+        panel.fit_device_list(460.0);
+        assert!(panel.height <= 460.0);
+        assert!(actions(&panel).contains(&Action::Toggle(Section::Mic)));
+        assert!(actions(&panel).contains(&Action::MicDevice(MAX_OPTIONS - 1)));
+        for (index, item) in panel
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.action.is_some())
+        {
+            assert!(item.rect.bottom() <= panel.height);
+            assert_eq!(panel.hit(item.rect.x + 1.0, item.rect.y + 1.0), Some(index));
+        }
+    }
+
+    #[test]
+    fn stopped_capture_disables_save_but_not_settings() {
+        let mut model = model();
+        model.health = Health::Stopped;
+        let panel = layout(&model, &UiState::default());
+        assert!(!actions(&panel).contains(&Action::Save));
+        assert!(actions(&panel).contains(&Action::EditClipLen));
+        model.health = Health::Degraded;
+        assert!(actions(&layout(&model, &UiState::default())).contains(&Action::Save));
     }
 
     #[test]

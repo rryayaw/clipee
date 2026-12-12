@@ -1,20 +1,24 @@
 //! Windows builds: embed the brand icon and version info into clipee.exe.
-//! The icon is rendered from the same geometry as the tray icon (src/core/icon.rs).
-
-#[path = "src/core/icon.rs"]
-#[allow(dead_code)]
-mod icon;
-
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::{Options, Tree};
 use std::path::Path;
 
 const SIZES: [u32; 8] = [16, 20, 24, 32, 40, 48, 64, 256];
 
 /// Build a multi-size .ico with 32-bit BGRA bitmaps.
-fn ico() -> Vec<u8> {
+fn ico(icon: &Tree) -> Vec<u8> {
     let images: Vec<(u32, Vec<u8>)> = SIZES
         .iter()
         .map(|&size| {
-            let pixels = icon::render(size);
+            let mut bitmap = Pixmap::new(size, size).unwrap();
+            let scale = size as f32 / icon.size().width();
+            resvg::render(
+                icon,
+                Transform::from_scale(scale, scale),
+                &mut bitmap.as_mut(),
+            );
+            let pixels = bitmap.pixels();
+            assert!(pixels.iter().any(|pixel| pixel.alpha() == 255));
             let mask_row = size.div_ceil(32) * 4;
             let mut dib = Vec::new();
             dib.extend_from_slice(&40u32.to_le_bytes());
@@ -27,7 +31,13 @@ fn ico() -> Vec<u8> {
             dib.extend_from_slice(&[0; 16]);
             for y in (0..size).rev() {
                 for x in 0..size {
-                    dib.extend_from_slice(&pixels[(y * size + x) as usize].to_le_bytes());
+                    let color = pixels[(y * size + x) as usize].demultiply();
+                    dib.extend_from_slice(&[
+                        color.blue(),
+                        color.green(),
+                        color.red(),
+                        color.alpha(),
+                    ]);
                 }
             }
             dib.extend(std::iter::repeat_n(0u8, (mask_row * size) as usize));
@@ -54,15 +64,34 @@ fn ico() -> Vec<u8> {
     out
 }
 
+fn header(icon: &Tree) -> Vec<u8> {
+    let wordmark =
+        Tree::from_data(include_bytes!("assets/wordmark.svg"), &Options::default()).unwrap();
+    let mut bitmap = Pixmap::new(276, 72).unwrap();
+    resvg::render(icon, Transform::identity(), &mut bitmap.as_mut());
+    resvg::render(
+        &wordmark,
+        Transform::from_translate(71.0, 4.0),
+        &mut bitmap.as_mut(),
+    );
+    for pixel in bitmap.data_mut().as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    bitmap.take()
+}
+
 fn main() {
-    println!("cargo:rerun-if-changed=src/core/icon.rs");
+    println!("cargo:rerun-if-changed=assets/icon.svg");
+    println!("cargo:rerun-if-changed=assets/wordmark.svg");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     let out_dir = std::env::var("OUT_DIR").unwrap();
     let ico_path = Path::new(&out_dir).join("clipee.ico");
-    std::fs::write(&ico_path, ico()).unwrap();
+    let icon = Tree::from_data(include_bytes!("assets/icon.svg"), &Options::default()).unwrap();
+    std::fs::write(&ico_path, ico(&icon)).unwrap();
+    std::fs::write(Path::new(&out_dir).join("header.bgra"), header(&icon)).unwrap();
 
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
     let nums: Vec<&str> = version.split(['.', '-']).take(3).collect();
@@ -97,6 +126,6 @@ END
     let rc_path = Path::new(&out_dir).join("clipee.rc");
     std::fs::write(&rc_path, rc).unwrap();
     embed_resource::compile(&rc_path, embed_resource::NONE)
-        .manifest_optional()
+        .manifest_required()
         .unwrap();
 }
