@@ -367,7 +367,7 @@ impl App {
         if !self.hotkey_registered {
             notify(
                 "Clip hotkey unavailable",
-                &format!("{hk} is used by another app. Pick another from the tray menu."),
+                &format!("{hk} is used by another app. Pick another from the Clipee icon."),
                 true,
             );
         }
@@ -894,11 +894,11 @@ pub fn run() -> Result<()> {
     app.start_audio();
     if first_run {
         let msg = format!(
-            "Recording in the background. Press {} to save the last {}. Right-click this icon for settings.",
+            "Your screen, PC sound and microphone are being recorded. Press {} to save the last {}. Click this icon to turn the mic off or change settings.",
             app.cfg.hotkey,
             fmt_clip_len(app.cfg.clip_secs)
         );
-        notify("Clipee is running", &msg, false);
+        notify("Clipee is recording", &msg, false);
     }
     if let Some(e) = &err {
         let detail = e.lines().next().unwrap_or_default();

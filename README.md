@@ -41,7 +41,8 @@ window. Clipee does one thing and stays out of the way.
 - **Hands-free mode.** Don't want to press anything? Continuous mode saves a clip every
   few minutes, back to back, so nothing slips through.
 - **Hear it all.** Records everything your PC plays, plus your microphone with its own
-  volume control, so the reactions make it into the clip too.
+  volume control, so the reactions make it into the clip too. The microphone is on by
+  default; turn it off from the tray icon.
 - **Any GPU.** Works with NVIDIA, AMD and Intel graphics.
 - **Tiny and private.** One ~1 MB program. No installer, no background services, no
   account, no telemetry. Clips never leave your PC unless you share them.
