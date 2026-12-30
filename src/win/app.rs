@@ -904,7 +904,9 @@ pub fn run() -> Result<()> {
         let detail = e.lines().next().unwrap_or_default();
         notify(
             "Using default settings",
-            &format!("Clipee can't read its settings. Fix the file and restart. {detail}"),
+            &format!(
+                "Clipee can't read its settings, so the microphone is on. Fix the file and restart. {detail}"
+            ),
             true,
         );
     }
