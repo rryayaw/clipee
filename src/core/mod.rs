@@ -4,7 +4,7 @@ pub mod annexb;
 pub mod config;
 pub mod export;
 pub mod hotkey;
-pub mod icon;
+pub mod indicator;
 pub mod mixer;
 pub mod panel;
 pub mod recorder;

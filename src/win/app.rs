@@ -11,7 +11,7 @@ use crate::core::segment::Sample;
 use crate::log;
 use crate::win::audio::{self, MicSettings};
 use crate::win::util::{self, fmt_duration, wide_path};
-use crate::win::{devices, panel, popup, tray, video};
+use crate::win::{devices, indicator, panel, popup, tray, video};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -21,7 +21,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::Media::MediaFoundation::{MF_VERSION, MFSTARTUP_FULL, MFShutdown, MFStartup};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
@@ -45,6 +45,7 @@ const WM_NOTES: u32 = WM_APP + 2;
 const WM_SET_HOTKEY: u32 = WM_APP + 3;
 const WM_POPUP_CLOSED: u32 = WM_APP + 4;
 const WM_PANEL_ACTION: u32 = WM_APP + 5;
+const WM_CLIP_SAVED: u32 = WM_APP + 6;
 const HOTKEY_ID: i32 = 1;
 const NIN_SELECT: u32 = WM_USER;
 const NIN_KEYSELECT: u32 = WM_USER + 1;
@@ -107,6 +108,7 @@ struct StatusInner {
     video_error: Option<String>,
     audio_error: Option<String>,
     encoder: String,
+    monitor_origin: POINT,
 }
 
 impl Status {
@@ -131,8 +133,10 @@ impl Status {
         self.inner.lock().unwrap().audio_error = err;
     }
 
-    pub fn set_encoder(&self, name: &str) {
-        self.inner.lock().unwrap().encoder = name.to_string();
+    pub fn set_video_info(&self, name: &str, origin: POINT) {
+        let mut state = self.inner.lock().unwrap();
+        state.encoder = name.to_string();
+        state.monitor_origin = origin;
     }
 
     /// Overall state and a plain-language explanation for the panel.
@@ -234,32 +238,25 @@ fn spawn_export(job: ClipJob, dir: &Path, automatic: bool) -> JoinHandle<()> {
         job.duration_secs(),
         path.display()
     ));
-    std::thread::spawn(move || {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match export_clip(&job, &path) {
-            Ok(stats) => {
-                log::info(&format!(
-                    "saved {} ({} video, {} audio frames, {:.1} s)",
-                    path.display(),
-                    stats.video_frames,
-                    stats.audio_frames,
-                    stats.secs
-                ));
-                if !automatic {
-                    notify(
-                        &format!("Clip saved ({})", fmt_duration(stats.secs)),
-                        &name,
-                        false,
-                    );
+    std::thread::spawn(move || match export_clip(&job, &path) {
+        Ok(stats) => {
+            log::info(&format!(
+                "saved {} ({} video, {} audio frames, {:.1} s)",
+                path.display(),
+                stats.video_frames,
+                stats.audio_frames,
+                stats.secs
+            ));
+            if !automatic && let Some(hwnd) = main_hwnd() {
+                let seconds = WPARAM(stats.secs.round() as usize);
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), WM_CLIP_SAVED, seconds, LPARAM(0));
                 }
             }
-            Err(e) => {
-                log::error(&format!("saving {} failed: {e:#}", path.display()));
-                notify("Couldn't save the clip", &format!("{e:#}"), true);
-            }
+        }
+        Err(e) => {
+            log::error(&format!("saving {} failed: {e:#}", path.display()));
+            notify("Couldn't save the clip", &format!("{e:#}"), true);
         }
     })
 }
@@ -292,6 +289,7 @@ struct App {
     icon: HICON,
     hotkey_registered: bool,
     popup_open: bool,
+    indicator: Option<indicator::Indicator>,
     taskbar_created: u32,
     /// Filled when the panel opens, so `Action::MicDevice` indexes map back to devices.
     mics: Vec<devices::Mic>,
@@ -394,6 +392,7 @@ impl App {
     }
 
     fn shutdown(&mut self) {
+        self.indicator = None;
         self.unregister_hotkey();
         if let Some(w) = self.video.take() {
             w.stop();
@@ -686,6 +685,41 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             refresh_panel();
             LRESULT(0)
         }
+        WM_CLIP_SAVED => {
+            let shown = with_app(|app| {
+                app.indicator = None;
+                let origin = app.status.inner.lock().unwrap().monitor_origin;
+                match indicator::Indicator::show(hwnd, origin) {
+                    Ok(indicator) => app.indicator = Some(indicator),
+                    Err(error) => log::warn(&format!("clip indicator unavailable: {error:#}")),
+                }
+                app.indicator.is_some()
+            });
+            if shown != Some(true) {
+                tray::balloon(
+                    hwnd,
+                    &format!("Clip saved ({})", fmt_duration(wparam.0 as f64)),
+                    "Click to open your clips.",
+                    false,
+                );
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == indicator::TIMER => {
+            with_app(|app| {
+                if let Some(indicator) = &mut app.indicator {
+                    match indicator.tick() {
+                        Ok(true) => (),
+                        Ok(false) => app.indicator = None,
+                        Err(error) => {
+                            log::warn(&format!("clip indicator stopped: {error:#}"));
+                            app.indicator = None;
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_SET_HOTKEY => {
             let vk = (wparam.0 & 0xFFFF) as u16;
             let mods = (wparam.0 >> 16) as u32;
@@ -848,6 +882,7 @@ pub fn run() -> Result<()> {
         icon,
         hotkey_registered: false,
         popup_open: false,
+        indicator: None,
         taskbar_created,
         mics: Vec::new(),
     };

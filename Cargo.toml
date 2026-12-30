@@ -56,6 +56,7 @@ strip = true
 
 [build-dependencies]
 embed-resource = "3.0.12"
+resvg = { version = "0.45", default-features = false }
 
 [profile.dev.build-override]
 opt-level = 3
