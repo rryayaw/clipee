@@ -76,6 +76,7 @@ fn run_pipeline(
     }
     let index = (settings.monitor as usize).min(monitors.len() - 1);
     let mut capture = Capture::open(&monitors[index], settings.fps)?;
+    let origin = monitors[index].origin;
     drop(monitors);
     let kbps = crate::core::config::resolve_video_kbps(
         settings.video_kbps,
@@ -96,7 +97,7 @@ fn run_pipeline(
         height: capture.height,
     });
     status.set_video_error(None);
-    status.set_encoder(&encoder.name);
+    status.set_video_info(&encoder.name, origin);
 
     let interval = TICKS_PER_SEC / settings.fps as i64;
     let mut next_tick = now_ticks();

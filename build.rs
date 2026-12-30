@@ -84,12 +84,16 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/icon.svg");
     println!("cargo:rerun-if-changed=assets/wordmark.svg");
     println!("cargo:rerun-if-changed=build.rs");
+    let out_dir = std::env::var("OUT_DIR").unwrap();
+    let icon = Tree::from_data(include_bytes!("assets/icon.svg"), &Options::default()).unwrap();
+    let mut mark = Pixmap::new(144, 144).unwrap();
+    resvg::render(&icon, Transform::from_scale(2.0, 2.0), &mut mark.as_mut());
+    let mask: Vec<u8> = mark.pixels().iter().map(|pixel| pixel.alpha()).collect();
+    std::fs::write(Path::new(&out_dir).join("indicator.alpha"), mask).unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let out_dir = std::env::var("OUT_DIR").unwrap();
     let ico_path = Path::new(&out_dir).join("clipee.ico");
-    let icon = Tree::from_data(include_bytes!("assets/icon.svg"), &Options::default()).unwrap();
     std::fs::write(&ico_path, ico(&icon)).unwrap();
     std::fs::write(Path::new(&out_dir).join("header.bgra"), header(&icon)).unwrap();
 

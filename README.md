@@ -3,7 +3,7 @@
 **The best moments never happen on cue. Clipee is always quietly recording your screen,
 so when something worth keeping happens, one key press saves the last few minutes.**
 
-No overlay. No account. No "I wish I'd been recording." Just a tiny tray icon and a
+No persistent overlay. No account. No "I wish I'd been recording." Just a tiny tray icon and a
 hotkey.
 
 > **Early preview:** Clipee is new and still being tested on real PCs. Bug reports are
@@ -94,7 +94,9 @@ clip length, then press **Enter** to apply it or **Esc** to cancel.
 | Save to | Any folder |
 | Open clips | Jump straight to your clips |
 
-Click a "Clip saved" notification to open your clips.
+After a manual save, a small “Clip saved” indicator appears briefly at the bottom right
+of the recorded screen. It doesn't take focus or block clicks. Automatic saves stay
+silent. Use **Open clips** in the tray to find your recordings.
 
 ### Files
 

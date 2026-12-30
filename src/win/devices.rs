@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_NOT_FOUND, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput,
 };
@@ -15,13 +16,17 @@ pub struct Monitor {
     pub output: IDXGIOutput,
     pub width: u32,
     pub height: u32,
-    pub primary: bool,
+    pub origin: POINT,
     pub vendor_id: u32,
 }
 
 impl Monitor {
     pub fn label(&self, index: usize) -> String {
-        let primary = if self.primary { " · Main" } else { "" };
+        let primary = if self.origin.x == 0 && self.origin.y == 0 {
+            " · Main"
+        } else {
+            ""
+        };
         format!(
             "{} · {}\u{d7}{}{}",
             index + 1,
@@ -61,7 +66,10 @@ pub fn monitors() -> Result<Vec<Monitor>> {
                     output,
                     width: (r.right - r.left).unsigned_abs(),
                     height: (r.bottom - r.top).unsigned_abs(),
-                    primary: r.left == 0 && r.top == 0,
+                    origin: POINT {
+                        x: r.left,
+                        y: r.top,
+                    },
                     vendor_id,
                 });
             }
