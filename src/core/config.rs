@@ -94,6 +94,24 @@ pub fn auto_video_kbps(width: u32, height: u32, fps: u32) -> u32 {
     (kbps.round() as u32).clamp(6_000, 50_000)
 }
 
+/// Widest or tallest frame that hardware H.264 encoders commonly accept.
+const MAX_ENCODE_SIDE: u32 = 4096;
+const MAX_SCALED_PIXELS: f64 = 3840.0 * 2160.0;
+
+/// Size to record a screen at: its own size, or scaled to fit what encoders accept.
+/// Always even, as H.264 4:2:0 requires.
+pub fn encode_size(width: u32, height: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= MAX_ENCODE_SIDE {
+        return (width & !1, height & !1);
+    }
+    let by_side = MAX_ENCODE_SIDE as f64 / longest as f64;
+    let by_area = (MAX_SCALED_PIXELS / (width as f64 * height as f64)).sqrt();
+    let scale = by_side.min(by_area);
+    let fit = |side: u32| ((side as f64 * scale).round() as u32) & !1;
+    (fit(width), fit(height))
+}
+
 impl Config {
     pub fn hotkey(&self) -> Hotkey {
         Hotkey::parse(&self.hotkey).unwrap_or(Hotkey::DEFAULT)
@@ -167,9 +185,13 @@ impl Config {
     }
 
     /// Write atomically (temp file + rename) so a crash never leaves a half-written file.
+    /// A file that can't be read as settings is first copied to `config.toml.bak`.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
+        }
+        if Self::load(path).1.is_some() {
+            std::fs::copy(path, path.with_extension("toml.bak"))?;
         }
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, self.to_toml())?;
@@ -271,10 +293,40 @@ mod tests {
     }
 
     #[test]
+    fn saving_over_a_broken_file_keeps_a_backup() {
+        let dir = temp_dir("config-backup");
+        let path = dir.join("config.toml");
+        let backup = dir.join("config.toml.bak");
+        let broken = "clip_secs = 300\nfps = 30fps\n";
+
+        std::fs::write(&path, broken).unwrap();
+        Config::default().save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), broken);
+        assert_eq!(Config::load(&path), (Config::default(), None));
+
+        Config::default().save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn defaults_are_in_range() {
         let cfg = Config::default();
         assert!((MIN_CLIP_SECS..=MAX_CLIP_SECS).contains(&cfg.clip_secs));
         assert!(cfg.mic_volume <= MAX_MIC_VOLUME);
+    }
+
+    #[test]
+    fn oversized_screens_are_scaled_to_fit_the_encoder() {
+        assert_eq!(encode_size(1920, 1080), (1920, 1080));
+        assert_eq!(encode_size(1366, 767), (1366, 766));
+        assert_eq!(encode_size(3840, 2400), (3840, 2400));
+        assert_eq!(encode_size(2160, 3840), (2160, 3840));
+        assert_eq!(encode_size(5120, 1440), (4096, 1152));
+        assert_eq!(encode_size(5120, 2160), (4096, 1728));
+        assert_eq!(encode_size(5120, 2880), (3840, 2160));
+        assert_eq!(encode_size(2880, 5120), (2160, 3840));
+        assert_eq!(encode_size(7680, 4320), (3840, 2160));
     }
 
     #[test]

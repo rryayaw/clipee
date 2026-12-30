@@ -130,7 +130,8 @@ fn write_mp4(job: &ClipJob, path: &Path) -> Result<ExportStats> {
             str::parse("avc1")?,
             str::parse("mp41")?,
         ],
-        timescale: 1000,
+        // Divides evenly by video frames, which the mp4 crate rounds down one by one.
+        timescale: VIDEO_TIMESCALE,
     };
     let mut w = Mp4Writer::write_start(BufWriter::with_capacity(1 << 20, file), &config)?;
     w.add_track(&TrackConfig {
@@ -262,6 +263,14 @@ mod tests {
         assert_eq!(a.track_type().unwrap(), TrackType::Audio);
         assert_eq!(a.sample_freq_index().unwrap(), SampleFreqIndex::Freq48000);
         assert_eq!(a.sample_count(), stats.audio_frames);
+
+        // Players such as QuickTime stop at the header length, not at the last frame.
+        let header_secs = |ticks: u64| ticks as f64 / r.moov.mvhd.timescale as f64;
+        for track in &r.moov.traks {
+            let secs = header_secs(track.tkhd.duration);
+            assert!((secs - stats.secs).abs() < 0.1, "track header: {secs}");
+        }
+        assert!(header_secs(r.moov.mvhd.duration) >= stats.secs - 0.001);
 
         // First sample is a keyframe at t=0 with our AVCC payload.
         let s = r.read_sample(1, 1).unwrap().unwrap();

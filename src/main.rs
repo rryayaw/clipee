@@ -10,6 +10,10 @@ mod win;
 fn main() {
     if let Err(e) = win::app::run() {
         log::error(&format!("fatal: {e:#}"));
+        win::util::error_box(&format!(
+            "Clipee couldn't start.\n\n{e:#}\n\nMore details: {}",
+            win::util::log_path().display()
+        ));
         std::process::exit(1);
     }
 }

@@ -367,7 +367,7 @@ impl App {
         if !self.hotkey_registered {
             notify(
                 "Clip hotkey unavailable",
-                &format!("{hk} is used by another app. Pick another from the tray menu."),
+                &format!("{hk} is used by another app. Pick another from the Clipee icon."),
                 true,
             );
         }
@@ -817,13 +817,15 @@ pub fn run() -> Result<()> {
     let cfg_path = util::config_path();
     let first_run = !cfg_path.exists();
     let (mut cfg, err) = Config::load(&cfg_path);
-    if let Some(e) = err {
+    if let Some(e) = &err {
         log::error(&format!("settings file unreadable, using defaults: {e}"));
     }
     for fix in cfg.normalize() {
         log::warn(&format!("settings: {fix}"));
     }
-    let _ = cfg.save(&cfg_path);
+    if err.is_none() {
+        let _ = cfg.save(&cfg_path);
+    }
 
     let recorder = Recorder::new(&util::buffer_dir(), cfg.clip_secs, cfg.mode)
         .context("creating the recording buffer")?;
@@ -892,11 +894,21 @@ pub fn run() -> Result<()> {
     app.start_audio();
     if first_run {
         let msg = format!(
-            "Recording in the background. Press {} to save the last {}. Right-click this icon for settings.",
+            "Your screen, PC sound and microphone are being recorded. Press {} to save the last {}. Click this icon to turn the mic off or change settings.",
             app.cfg.hotkey,
             fmt_clip_len(app.cfg.clip_secs)
         );
-        notify("Clipee is running", &msg, false);
+        notify("Clipee is recording", &msg, false);
+    }
+    if let Some(e) = &err {
+        let detail = e.lines().next().unwrap_or_default();
+        notify(
+            "Using default settings",
+            &format!(
+                "Clipee can't read its settings, so the microphone is on. Fix the file and restart. {detail}"
+            ),
+            true,
+        );
     }
     APP.with(|cell| *cell.borrow_mut() = Some(app));
 

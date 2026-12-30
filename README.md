@@ -30,10 +30,9 @@ video, ready to share. If nothing happens, nothing is kept.
 Most recording tools are full studios: scenes, overlays, settings panels and a big
 window. Clipee does one thing and stays out of the way.
 
-- **Light enough to forget about.** Your screen is captured and encoded on your graphics
-  card's built-in video encoder, so the work never lands on your CPU. Clipee is designed
-  to use a fraction of the CPU, GPU and memory of full recording suites, and won't slow
-  down what you're doing.
+- **Built to be light.** Your screen is captured and encoded on your graphics card's
+  built-in video encoder, so the heavy work stays off your CPU. Figures from real PCs are
+  still to come; you can [measure it yourself](#measuring-the-cost-yourself).
 - **Always ready.** Recording starts the moment you open Clipee. Keep the last 30
   seconds or the last 10 minutes; you choose.
 - **Instant saves.** Clips are cut straight from the recording, with no re-encoding and
@@ -41,8 +40,9 @@ window. Clipee does one thing and stays out of the way.
 - **Hands-free mode.** Don't want to press anything? Continuous mode saves a clip every
   few minutes, back to back, so nothing slips through.
 - **Hear it all.** Records everything your PC plays, plus your microphone with its own
-  volume control, so the reactions make it into the clip too.
-- **Any GPU.** Works with NVIDIA, AMD and Intel graphics.
+  volume control, so the reactions make it into the clip too. The microphone is on by
+  default; turn it off from the tray icon.
+- **Any GPU.** Built for NVIDIA, AMD and Intel graphics.
 - **Tiny and private.** One ~1 MB program. No installer, no background services, no
   account, no telemetry. Clips never leave your PC unless you share them.
 
@@ -60,6 +60,7 @@ window. Clipee does one thing and stays out of the way.
 - Windows 10 or 11 (64-bit)
 - A graphics card with a hardware video encoder. Most NVIDIA, AMD and Intel graphics from
   the last ten years have one.
+- On Windows N editions, Microsoft's free Media Feature Pack.
 
 **Steps:**
 1. Download `clipee.exe` from the
@@ -103,7 +104,9 @@ silent. Use **Open clips** in the tray to find your recordings.
 - **Clips:** `Videos\Clipee` by default, named like `Clipee 2026-12-05 21-30-15.mp4`
 - **Settings:** `%APPDATA%\Clipee\config.toml`. Advanced options live here too: `fps` (30 or
   60), `video_kbps` (0 = automatic, about 20 Mbit/s at 1080p60) and any `clip_secs` from 30
-  to 600. Restart Clipee after editing.
+  to 600. Restart Clipee after editing. If the file has a mistake, Clipee tells you and uses
+  the defaults. Changing a setting in the panel then replaces the file, keeping yours as
+  `config.toml.bak`.
 - **Rolling buffer and log:** `%LOCALAPPDATA%\Clipee`. The buffer uses about 150 MB of
   disk per minute of clip length at 1080p60, and is deleted when Clipee quits.
 
@@ -111,6 +114,7 @@ silent. Use **Open clips** in the tray to find your recordings.
 
 - The mouse cursor isn't drawn into clips.
 - HDR screens are recorded in SDR.
+- Screens wider or taller than 4096 pixels are scaled down to fit the video encoder.
 - A few apps running in exclusive fullscreen mode may not be capturable; windowed and
   borderless always work.
 - Switching monitors starts a fresh recording.
