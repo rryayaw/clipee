@@ -138,6 +138,11 @@ impl Capture {
                 0,
                 D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             );
+            let source = rect(src_w, src_h);
+            vctx.VideoProcessorSetStreamSourceRect(&vproc, 0, true, Some(&source));
+            // The default destination is empty, which draws nothing.
+            let dest = rect(width, height);
+            vctx.VideoProcessorSetStreamDestRect(&vproc, 0, true, Some(&dest));
         }
 
         let mut pool = Vec::with_capacity(POOL_SIZE);
@@ -308,21 +313,22 @@ impl Capture {
             ..Default::default()
         };
         let mut streams = [stream];
-        let source = RECT {
-            left: 0,
-            top: 0,
-            right: self.src_w as i32,
-            bottom: self.src_h as i32,
-        };
         let result = unsafe {
-            self.vctx
-                .VideoProcessorSetStreamSourceRect(&self.vproc, 0, true, Some(&source));
             self.vctx
                 .VideoProcessorBlt(&self.vproc, out_view, 0, &streams)
         };
         unsafe { ManuallyDrop::drop(&mut streams[0].pInputSurface) };
         result.context("converting frame to NV12")?;
         Ok(Some(out_tex.clone()))
+    }
+}
+
+fn rect(width: u32, height: u32) -> RECT {
+    RECT {
+        left: 0,
+        top: 0,
+        right: width as i32,
+        bottom: height as i32,
     }
 }
 
