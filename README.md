@@ -30,10 +30,9 @@ video, ready to share. If nothing happens, nothing is kept.
 Most recording tools are full studios: scenes, overlays, settings panels and a big
 window. Clipee does one thing and stays out of the way.
 
-- **Light enough to forget about.** Your screen is captured and encoded on your graphics
-  card's built-in video encoder, so the work never lands on your CPU. Clipee is designed
-  to use a fraction of the CPU, GPU and memory of full recording suites, and won't slow
-  down what you're doing.
+- **Built to be light.** Your screen is captured and encoded on your graphics card's
+  built-in video encoder, so the heavy work stays off your CPU. Figures from real PCs are
+  still to come; you can [measure it yourself](#measuring-the-cost-yourself).
 - **Always ready.** Recording starts the moment you open Clipee. Keep the last 30
   seconds or the last 10 minutes; you choose.
 - **Instant saves.** Clips are cut straight from the recording, with no re-encoding and
@@ -43,7 +42,7 @@ window. Clipee does one thing and stays out of the way.
 - **Hear it all.** Records everything your PC plays, plus your microphone with its own
   volume control, so the reactions make it into the clip too. The microphone is on by
   default; turn it off from the tray icon.
-- **Any GPU.** Works with NVIDIA, AMD and Intel graphics.
+- **Any GPU.** Built for NVIDIA, AMD and Intel graphics.
 - **Tiny and private.** One ~1 MB program. No installer, no background services, no
   account, no telemetry. Clips never leave your PC unless you share them.
 
@@ -61,6 +60,7 @@ window. Clipee does one thing and stays out of the way.
 - Windows 10 or 11 (64-bit)
 - A graphics card with a hardware video encoder. Most NVIDIA, AMD and Intel graphics from
   the last ten years have one.
+- On Windows N editions, Microsoft's free Media Feature Pack.
 
 **Steps:**
 1. Download `clipee.exe` from the
