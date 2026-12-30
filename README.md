@@ -114,6 +114,7 @@ silent. Use **Open clips** in the tray to find your recordings.
 
 - The mouse cursor isn't drawn into clips.
 - HDR screens are recorded in SDR.
+- Screens wider or taller than 4096 pixels are scaled down to fit the video encoder.
 - A few apps running in exclusive fullscreen mode may not be capturable; windowed and
   borderless always work.
 - Switching monitors starts a fresh recording.

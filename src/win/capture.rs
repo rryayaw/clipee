@@ -1,6 +1,7 @@
 //! Screen capture with DXGI Desktop Duplication, and BGRA → NV12 conversion on the GPU's
 //! video processor. Frames never leave video memory.
 
+use crate::core::config::encode_size;
 use crate::log;
 use crate::win::devices::Monitor;
 use anyhow::{Context, Result, anyhow, bail};
@@ -30,10 +31,9 @@ pub struct Capture {
     context: ID3D11DeviceContext,
     output: IDXGIOutput1,
     dupl: Option<IDXGIOutputDuplication>,
-    /// Desktop size.
-    src_w: u32,
-    src_h: u32,
-    /// Encoded size (even, as H.264 4:2:0 requires).
+    /// Desktop width, height and rotation when capture started.
+    mode: (u32, u32, DXGI_MODE_ROTATION),
+    /// Encoded size.
     pub width: u32,
     pub height: u32,
     pub vendor_id: u32,
@@ -92,17 +92,42 @@ fn duplicate(output: &IDXGIOutput1, device: &ID3D11Device) -> Result<IDXGIOutput
     unsafe { output.DuplicateOutput(device) }.context("starting desktop duplication")
 }
 
+fn desktop_mode(dupl: &IDXGIOutputDuplication) -> (u32, u32, DXGI_MODE_ROTATION) {
+    let desc = unsafe { dupl.GetDesc() };
+    (desc.ModeDesc.Width, desc.ModeDesc.Height, desc.Rotation)
+}
+
+fn stream_rotation(rotation: DXGI_MODE_ROTATION) -> D3D11_VIDEO_PROCESSOR_ROTATION {
+    match rotation {
+        DXGI_MODE_ROTATION_ROTATE90 => D3D11_VIDEO_PROCESSOR_ROTATION_90,
+        DXGI_MODE_ROTATION_ROTATE180 => D3D11_VIDEO_PROCESSOR_ROTATION_180,
+        DXGI_MODE_ROTATION_ROTATE270 => D3D11_VIDEO_PROCESSOR_ROTATION_270,
+        _ => D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
+    }
+}
+
 impl Capture {
     pub fn open(monitor: &Monitor, fps: u32) -> Result<Capture> {
         let (device, context) = create_device(&monitor.adapter)?;
         let output: IDXGIOutput1 = monitor.output.cast()?;
         let dupl = duplicate(&output, &device)?;
-        let desc = unsafe { dupl.GetDesc() };
-        let (src_w, src_h) = (desc.ModeDesc.Width, desc.ModeDesc.Height);
-        if src_w < 64 || src_h < 64 {
-            bail!("monitor reports an invalid size {src_w}x{src_h}");
+        let mode = desktop_mode(&dupl);
+        let (desk_w, desk_h, desk_rotation) = mode;
+        if desk_w < 64 || desk_h < 64 {
+            bail!("monitor reports an invalid size {desk_w}x{desk_h}");
         }
-        let (width, height) = (src_w & !1, src_h & !1);
+        let rotation = stream_rotation(desk_rotation);
+        // Windows hands over portrait desktops lying on their side.
+        let sideways = matches!(
+            rotation,
+            D3D11_VIDEO_PROCESSOR_ROTATION_90 | D3D11_VIDEO_PROCESSOR_ROTATION_270
+        );
+        let (src_w, src_h) = if sideways {
+            (desk_h, desk_w)
+        } else {
+            (desk_w, desk_h)
+        };
+        let (mut width, mut height) = encode_size(desk_w, desk_h);
 
         let vdev: ID3D11VideoDevice = device.cast().context("GPU has no video processor")?;
         let vctx: ID3D11VideoContext = context.cast()?;
@@ -124,6 +149,15 @@ impl Capture {
         };
         let venum = unsafe { vdev.CreateVideoProcessorEnumerator(&content)? };
         let vproc = unsafe { vdev.CreateVideoProcessor(&venum, 0)? };
+        let rotated = rotation != D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY;
+        let mut caps = D3D11_VIDEO_PROCESSOR_CAPS::default();
+        unsafe { venum.GetVideoProcessorCaps(&mut caps)? };
+        let can_rotate =
+            caps.FeatureCaps & D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ROTATION.0 as u32 != 0;
+        if rotated && !can_rotate {
+            log::warn("this GPU can't rotate video: clips will not be upright");
+            (width, height) = encode_size(src_w, src_h);
+        }
         unsafe {
             // Input: full-range RGB. Output: BT.709 limited-range YCbCr (what players expect).
             let input_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 };
@@ -138,6 +172,9 @@ impl Capture {
                 0,
                 D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
             );
+            if rotated && can_rotate {
+                vctx.VideoProcessorSetStreamRotation(&vproc, 0, true, rotation);
+            }
             let source = rect(src_w, src_h);
             vctx.VideoProcessorSetStreamSourceRect(&vproc, 0, true, Some(&source));
             // The default destination is empty, which draws nothing.
@@ -184,15 +221,14 @@ impl Capture {
         }
 
         log::info(&format!(
-            "capture: {src_w}x{src_h} desktop, encoding {width}x{height}@{fps}"
+            "capture: {desk_w}x{desk_h} desktop, encoding {width}x{height}@{fps}"
         ));
         Ok(Capture {
             device,
             context,
             output,
             dupl: Some(dupl),
-            src_w,
-            src_h,
+            mode,
             width,
             height,
             vendor_id: monitor.vendor_id,
@@ -212,8 +248,7 @@ impl Capture {
             // Access was lost (UAC prompt, lock screen, mode change): try to get it back.
             match duplicate(&self.output, &self.device) {
                 Ok(d) => {
-                    let desc = unsafe { d.GetDesc() };
-                    if desc.ModeDesc.Width != self.src_w || desc.ModeDesc.Height != self.src_h {
+                    if desktop_mode(&d) != self.mode {
                         bail!("monitor resolution changed");
                     }
                     self.dupl = Some(d);
