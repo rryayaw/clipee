@@ -817,13 +817,15 @@ pub fn run() -> Result<()> {
     let cfg_path = util::config_path();
     let first_run = !cfg_path.exists();
     let (mut cfg, err) = Config::load(&cfg_path);
-    if let Some(e) = err {
+    if let Some(e) = &err {
         log::error(&format!("settings file unreadable, using defaults: {e}"));
     }
     for fix in cfg.normalize() {
         log::warn(&format!("settings: {fix}"));
     }
-    let _ = cfg.save(&cfg_path);
+    if err.is_none() {
+        let _ = cfg.save(&cfg_path);
+    }
 
     let recorder = Recorder::new(&util::buffer_dir(), cfg.clip_secs, cfg.mode)
         .context("creating the recording buffer")?;
@@ -897,6 +899,14 @@ pub fn run() -> Result<()> {
             fmt_clip_len(app.cfg.clip_secs)
         );
         notify("Clipee is running", &msg, false);
+    }
+    if let Some(e) = &err {
+        let detail = e.lines().next().unwrap_or_default();
+        notify(
+            "Using default settings",
+            &format!("Clipee can't read its settings. Fix the file and restart. {detail}"),
+            true,
+        );
     }
     APP.with(|cell| *cell.borrow_mut() = Some(app));
 

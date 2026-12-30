@@ -167,9 +167,13 @@ impl Config {
     }
 
     /// Write atomically (temp file + rename) so a crash never leaves a half-written file.
+    /// A file that can't be read as settings is first copied to `config.toml.bak`.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
+        }
+        if Self::load(path).1.is_some() {
+            std::fs::copy(path, path.with_extension("toml.bak"))?;
         }
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, self.to_toml())?;
@@ -267,6 +271,23 @@ mod tests {
         let (cfg, err) = Config::load(&path);
         assert_eq!(cfg, Config::default());
         assert!(err.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_over_a_broken_file_keeps_a_backup() {
+        let dir = temp_dir("config-backup");
+        let path = dir.join("config.toml");
+        let backup = dir.join("config.toml.bak");
+        let broken = "clip_secs = 300\nfps = 30fps\n";
+
+        std::fs::write(&path, broken).unwrap();
+        Config::default().save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), broken);
+        assert_eq!(Config::load(&path), (Config::default(), None));
+
+        Config::default().save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), broken);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

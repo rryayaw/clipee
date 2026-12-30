@@ -103,7 +103,9 @@ silent. Use **Open clips** in the tray to find your recordings.
 - **Clips:** `Videos\Clipee` by default, named like `Clipee 2026-12-05 21-30-15.mp4`
 - **Settings:** `%APPDATA%\Clipee\config.toml`. Advanced options live here too: `fps` (30 or
   60), `video_kbps` (0 = automatic, about 20 Mbit/s at 1080p60) and any `clip_secs` from 30
-  to 600. Restart Clipee after editing.
+  to 600. Restart Clipee after editing. If the file has a mistake, Clipee tells you and uses
+  the defaults. Changing a setting in the panel then replaces the file, keeping yours as
+  `config.toml.bak`.
 - **Rolling buffer and log:** `%LOCALAPPDATA%\Clipee`. The buffer uses about 150 MB of
   disk per minute of clip length at 1080p60, and is deleted when Clipee quits.
 
